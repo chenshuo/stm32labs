@@ -42,19 +42,47 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
 )
 
+# Shared BSP & CMSIS-DSP paths (repo-relative)
+set(BSP_DIR "${CMAKE_SOURCE_DIR}/../../bsp")
+set(CMSIS_DSP_DIR "${CMAKE_SOURCE_DIR}/../../third_party/CMSIS-DSP")
+
+# Build CMSIS-DSP (fast aggregate build, unused code stripped by --gc-sections)
+set(CMSISCORE "${CMAKE_SOURCE_DIR}/Drivers/CMSIS" CACHE PATH "" FORCE)
+set(DISABLEFLOAT16 ON CACHE BOOL "" FORCE)
+set(FASTBUILD ON CACHE BOOL "" FORCE)
+set(CMSISDSP_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMSIS_DSP_DIR}/Source ${CMAKE_BINARY_DIR}/CMSIS-DSP)
+
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user sources here
+    Core/Src/app_conv.c
+
+    # Extra HAL drivers required by F769I-DISCO Audio & SDRAM BSP
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_sai.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_dfsdm.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_sdram.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_ll_fmc.c
+
+    # STM32F769I-Discovery BSP (Audio + WM8994 + SDRAM)
+    ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery.c
+    ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery_audio.c
+    ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery_sdram.c
+    ${BSP_DIR}/Components/wm8994/wm8994.c
 )
+
+# Keep UPOLA convolution loop optimized even under Debug preset
+set_source_files_properties(Core/Src/app_conv.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    ${BSP_DIR}/STM32F769I-Discovery
+    ${BSP_DIR}/Components/Common
+    ${BSP_DIR}/Components/wm8994
 )
 
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined symbols
+    ARM_MATH_CM7
 )
 
 # Remove wrong libob.a library dependency when using cpp files
@@ -63,6 +91,5 @@ list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 # Add linked libraries
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
-
-    # Add user defined libraries
+    CMSISDSP
 )
