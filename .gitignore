@@ -1,0 +1,38 @@
+# Build directories
+build/
+Debug/
+Release/
+Objects/
+Listings/
+
+# Build artifacts & intermediate files
+*.o
+*.d
+*.su
+*.cyclo
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.axf
+*.crf
+*.dep
+*.srec
+
+# CubeMX / CubeIDE
+.mxproject
+.metadata/
+*.launch
+
+# Keil MDK
+*.uvoptx
+*.uvguix.*
+*.bak
+*.scvd
+*.dbgconf
+DebugConfig/
+JLinkLog.txt
+
+# IAR
+settings/
