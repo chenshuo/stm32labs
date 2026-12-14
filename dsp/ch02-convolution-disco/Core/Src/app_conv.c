@@ -48,14 +48,37 @@ static const char *k_mode_names[MODE_COUNT] = {
     "York Central Hall 2.46s (100% pure wet)"
 };
 
+typedef enum {
+    INPUT_AUTO = 0,
+    INPUT_MIC,
+    INPUT_LINEIN,
+    INPUT_SEL_COUNT
+} input_sel_t;
+
+static const char *k_input_sel_names[INPUT_SEL_COUNT] = {
+    "Auto (Line-In > Mic)",
+    "PDM Mic",
+    "Line-In (3.5 mm)"
+};
+
+/* Line-In auto-detect thresholds (after DC blocker, normalized to [-1, +1]) */
+#define LINEIN_DETECT_THRESH    0.015f  /* ~ -36 dBFS */
+#define LINEIN_ON_BLOCKS        4U      /* ~93 ms of signal to switch to Line-In */
+#define LINEIN_OFF_BLOCKS       130U    /* ~3.0 s of silence to fall back to Mic */
+
+extern SAI_HandleTypeDef haudio_in_sai;
+
 /* DMA audio buffers in internal SRAM */
 static int32_t  g_scratch[SCRATCH_BUFF_SIZE];
 static uint16_t g_rec_buf[FULL_STEREO_LEN];
+static uint16_t g_linein_buf[FULL_STEREO_LEN];
 static uint16_t g_play_buf[FULL_STEREO_LEN];
+static DMA_HandleTypeDef g_hdma_sai_rx;
 
 /* UPOLA working buffers in internal SRAM (fast) */
 static arm_rfft_fast_instance_f32 g_rfft;
 static float g_dry_buf[BLOCK_SIZE];
+static float g_line_buf[BLOCK_SIZE];
 static float g_ola_tail[BLOCK_SIZE];
 static float g_fft_tmp[FFT_SIZE];
 static float g_fft_acc[FFT_SIZE];
@@ -64,15 +87,22 @@ static float g_fft_acc[FFT_SIZE];
 static float (*g_fdl)[FFT_SIZE] = (float (*)[FFT_SIZE])SDRAM_DEVICE_ADDR;
 static uint32_t g_fdl_head = 0;
 
-/* 1-pole DC blocker state for PDM mic (Chapter 4.1) */
+/* 1-pole DC blocker states for PDM mic and Line-In (Chapter 4.1) */
 static float g_dc_x1 = 0.0f;
 static float g_dc_y1 = 0.0f;
+static float g_line_dc_x1 = 0.0f;
+static float g_line_dc_y1 = 0.0f;
 
 /* Runtime state */
 static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static reverb_mode_t        g_mode = MODE_TUNNEL_MIX;
+static input_sel_t          g_input_sel = INPUT_AUTO;
+static uint8_t              g_active_linein = 0;
+static uint8_t              g_input_changed = 0;
+static uint32_t             g_line_on_cnt = 0;
+static uint32_t             g_line_off_cnt = 0;
 static uint8_t              g_volume = 75;
 static uint32_t             g_last_cycles = 0;
 static float                g_last_peak = 0.0f;
@@ -135,6 +165,78 @@ void BSP_AUDIO_OUT_Error_CallBack(void)
     BSP_LED_On(LED_RED);
 }
 
+/* ---------- SAI1_Block_B (WM8994 Line-In) Slave Synchronous RX ---------- */
+
+static void linein_sai_init(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    AUDIO_IN_SAIx_CLK_ENABLE();
+    AUDIO_IN_SAIx_SD_ENABLE();
+    AUDIO_IN_SAIx_DMAx_CLK_ENABLE();
+
+    gpio.Pin = AUDIO_IN_SAIx_SD_PIN;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FAST;
+    gpio.Alternate = AUDIO_IN_SAIx_AF;
+    HAL_GPIO_Init(AUDIO_IN_SAIx_SD_GPIO_PORT, &gpio);
+
+    g_hdma_sai_rx.Instance                 = AUDIO_IN_SAIx_DMAx_STREAM;
+    g_hdma_sai_rx.Init.Channel             = AUDIO_IN_SAIx_DMAx_CHANNEL;
+    g_hdma_sai_rx.Init.Direction           = DMA_PERIPH_TO_MEMORY;
+    g_hdma_sai_rx.Init.PeriphInc           = DMA_PINC_DISABLE;
+    g_hdma_sai_rx.Init.MemInc              = DMA_MINC_ENABLE;
+    g_hdma_sai_rx.Init.PeriphDataAlignment = AUDIO_IN_SAIx_DMAx_PERIPH_DATA_SIZE;
+    g_hdma_sai_rx.Init.MemDataAlignment    = AUDIO_IN_SAIx_DMAx_MEM_DATA_SIZE;
+    g_hdma_sai_rx.Init.Mode                = DMA_CIRCULAR;
+    g_hdma_sai_rx.Init.Priority            = DMA_PRIORITY_HIGH;
+    g_hdma_sai_rx.Init.FIFOMode            = DMA_FIFOMODE_DISABLE;
+    g_hdma_sai_rx.Init.FIFOThreshold       = DMA_FIFO_THRESHOLD_FULL;
+    g_hdma_sai_rx.Init.MemBurst            = DMA_MBURST_SINGLE;
+    g_hdma_sai_rx.Init.PeriphBurst         = DMA_MBURST_SINGLE;
+
+    __HAL_LINKDMA(&haudio_in_sai, hdmarx, g_hdma_sai_rx);
+    HAL_DMA_DeInit(&g_hdma_sai_rx);
+    HAL_DMA_Init(&g_hdma_sai_rx);
+
+    /* Keep DMA2_Stream4 IRQ disabled: circular DMA fills g_linein_buf silently
+     * in lockstep with SAI1_Block_A; we select the inactive half via NDTR. */
+    HAL_NVIC_DisableIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
+
+    haudio_in_sai.Instance                    = AUDIO_IN_SAIx;
+    __HAL_SAI_DISABLE(&haudio_in_sai);
+    haudio_in_sai.Init.MonoStereoMode         = SAI_STEREOMODE;
+    haudio_in_sai.Init.AudioFrequency         = AUDIO_FS;
+    haudio_in_sai.Init.AudioMode              = SAI_MODESLAVE_RX;
+    haudio_in_sai.Init.NoDivider              = SAI_MASTERDIVIDER_ENABLE;
+    haudio_in_sai.Init.Protocol               = SAI_FREE_PROTOCOL;
+    haudio_in_sai.Init.DataSize               = SAI_DATASIZE_16;
+    haudio_in_sai.Init.FirstBit               = SAI_FIRSTBIT_MSB;
+    haudio_in_sai.Init.ClockStrobing          = SAI_CLOCKSTROBING_RISINGEDGE;
+    haudio_in_sai.Init.Synchro                = SAI_SYNCHRONOUS;
+    haudio_in_sai.Init.OutputDrive            = SAI_OUTPUTDRIVE_DISABLE;
+    haudio_in_sai.Init.FIFOThreshold          = SAI_FIFOTHRESHOLD_1QF;
+    haudio_in_sai.Init.SynchroExt             = SAI_SYNCEXT_DISABLE;
+    haudio_in_sai.Init.CompandingMode         = SAI_NOCOMPANDING;
+    haudio_in_sai.Init.TriState               = SAI_OUTPUT_RELEASED;
+    haudio_in_sai.Init.Mckdiv                 = 0;
+    haudio_in_sai.FrameInit.FrameLength       = 64;
+    haudio_in_sai.FrameInit.ActiveFrameLength = 32;
+    haudio_in_sai.FrameInit.FSDefinition      = SAI_FS_CHANNEL_IDENTIFICATION;
+    haudio_in_sai.FrameInit.FSPolarity        = SAI_FS_ACTIVE_LOW;
+    haudio_in_sai.FrameInit.FSOffset          = SAI_FS_BEFOREFIRSTBIT;
+    haudio_in_sai.SlotInit.FirstBitOffset     = 0;
+    haudio_in_sai.SlotInit.SlotSize           = SAI_SLOTSIZE_DATASIZE;
+    haudio_in_sai.SlotInit.SlotNumber         = 4;
+    haudio_in_sai.SlotInit.SlotActive         = CODEC_AUDIOFRAME_SLOT_02;
+
+    if (HAL_SAI_Init(&haudio_in_sai) != HAL_OK) {
+        Error_Handler();
+    }
+    __HAL_SAI_ENABLE(&haudio_in_sai);
+}
+
 /* ---------- UPOLA Partitioned FFT Convolution ---------- */
 
 static void upola_reset(void)
@@ -167,22 +269,67 @@ static inline void cmac_rfft_packed(float *restrict acc,
 static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
 {
     uint32_t t0 = dwt_cycles();
-    float peak = 0.0f;
+    float mic_peak = 0.0f;
+    float line_peak = 0.0f;
 
-    /* 1. Stereo PDM mic -> mono float + 1-pole DC blocker */
+    /* Read the inactive half of the circular SAI1_Block_B Line-In DMA buffer */
+    const uint16_t *line_stereo =
+        (__HAL_DMA_GET_COUNTER(&g_hdma_sai_rx) > HALF_STEREO_LEN)
+            ? &g_linein_buf[HALF_STEREO_LEN]
+            : &g_linein_buf[0];
+
+    /* 1a. Line-In stereo -> mono float + 1-pole DC blocker & signal-present detect */
     for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
-        int32_t l = (int16_t)in_stereo[2U * i];
-        int32_t r = (int16_t)in_stereo[2U * i + 1U];
-        /* Boost mic slightly (~4x) for comfortable headphone monitoring */
-        float x = (float)(l + r) * (2.0f / 32768.0f);
-        float y = x - g_dc_x1 + 0.995f * g_dc_y1;
-        g_dc_x1 = x;
-        g_dc_y1 = y;
-        g_dry_buf[i] = y;
+        int32_t l = (int16_t)line_stereo[2U * i];
+        int32_t r = (int16_t)line_stereo[2U * i + 1U];
+        float x = (float)(l + r) * (0.5f / 32768.0f);
+        float y = x - g_line_dc_x1 + 0.995f * g_line_dc_y1;
+        g_line_dc_x1 = x;
+        g_line_dc_y1 = y;
+        g_line_buf[i] = y;
         float a = fabsf(y);
-        if (a > peak) peak = a;
+        if (a > line_peak) line_peak = a;
     }
-    g_last_peak = peak;
+
+    uint8_t prev_active = g_active_linein;
+    if (g_input_sel == INPUT_LINEIN) {
+        g_active_linein = 1;
+    } else if (g_input_sel == INPUT_MIC) {
+        g_active_linein = 0;
+    } else {
+        if (line_peak > LINEIN_DETECT_THRESH) {
+            g_line_off_cnt = 0;
+            if (g_line_on_cnt < LINEIN_ON_BLOCKS) g_line_on_cnt++;
+            if (g_line_on_cnt >= LINEIN_ON_BLOCKS) g_active_linein = 1;
+        } else {
+            g_line_on_cnt = 0;
+            if (g_line_off_cnt < LINEIN_OFF_BLOCKS) g_line_off_cnt++;
+            if (g_line_off_cnt >= LINEIN_OFF_BLOCKS) g_active_linein = 0;
+        }
+    }
+    if (g_active_linein != prev_active) {
+        g_input_changed = 1;
+    }
+
+    /* 1b. Select Line-In or Stereo PDM mic -> mono float + 1-pole DC blocker */
+    if (g_active_linein) {
+        memcpy(g_dry_buf, g_line_buf, BLOCK_SIZE * sizeof(float));
+        g_last_peak = line_peak;
+    } else {
+        for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
+            int32_t l = (int16_t)in_stereo[2U * i];
+            int32_t r = (int16_t)in_stereo[2U * i + 1U];
+            /* Boost mic slightly (~4x) for comfortable headphone monitoring */
+            float x = (float)(l + r) * (2.0f / 32768.0f);
+            float y = x - g_dc_x1 + 0.995f * g_dc_y1;
+            g_dc_x1 = x;
+            g_dc_y1 = y;
+            g_dry_buf[i] = y;
+            float a = fabsf(y);
+            if (a > mic_peak) mic_peak = a;
+        }
+        g_last_peak = mic_peak;
+    }
 
     if (g_mode == MODE_DRY) {
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
@@ -240,9 +387,10 @@ static void print_status(void)
     const uint32_t budget = 5015510UL;
     uint32_t pct_x10 = (uint32_t)(((uint64_t)g_last_cycles * 1000ULL) / budget);
     uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    /* Keep line compact (~45 B = ~3.9 ms @ 115200 bps) to stay well inside 23.2 ms block */
-    printf("[CONV] m=%d v=%u cyc=%lu (%lu.%lu%%) pk=%lu%% ovr=%lu\n",
+    /* Keep line compact (~52 B = ~4.5 ms @ 115200 bps) to stay well inside 23.2 ms block */
+    printf("[CONV] m=%d in=%s v=%u cyc=%lu (%lu.%lu%%) pk=%lu%% ovr=%lu\n",
            (int)g_mode,
+           g_active_linein ? "LINE" : "MIC",
            (unsigned)g_volume,
            (unsigned long)g_last_cycles,
            (unsigned long)(pct_x10 / 10U),
@@ -271,6 +419,7 @@ static void print_help(void)
     printf("  2   : Innocent Railway Tunnel 2.50s (100%% pure wet)\n");
     printf("  3   : York Central Hall 2.46s (35%% dry + 100%% wet)\n");
     printf("  4   : York Central Hall 2.46s (100%% pure wet)\n");
+    printf("  i   : Cycle input source (Auto / Mic / Line-In)\n");
     printf("  +/- : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
     printf("  p   : Print CPU load & mic peak\n");
     printf("  h   : Show this help\n\n");
@@ -307,17 +456,28 @@ void app_conv_init(void)
 
     upola_reset();
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
+    memset(g_linein_buf, 0, sizeof(g_linein_buf));
     memset(g_play_buf, 0, sizeof(g_play_buf));
 
-    /* Initialize Audio OUT (WM8994 + SAI1) BEFORE starting Audio IN recording
-     * so WM8994 init delays and PLLI2S setup cannot disturb DMA phase alignment. */
-    if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE, g_volume, AUDIO_FS) != AUDIO_OK) {
+    /* Initialize WM8994 (Headphone OUT + Line-In IN1) and SAI1_Block_A Master TX
+     * BEFORE starting recording so init delays and PLLI2S setup cannot disturb DMA phase. */
+    if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE | INPUT_DEVICE_INPUT_LINE_1,
+                           g_volume, AUDIO_FS) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_OUT_Init failed!\n");
         BSP_LED_On(LED_RED);
         Error_Handler();
     }
     BSP_AUDIO_OUT_SetAudioFrameSlot(CODEC_AUDIOFRAME_SLOT_02);
 
+    /* Start SAI1_Block_B Slave RX synchronous to SAI1_Block_A for 3.5 mm Line-In */
+    linein_sai_init();
+    if (HAL_SAI_Receive_DMA(&haudio_in_sai, (uint8_t *)g_linein_buf, FULL_STEREO_LEN) != HAL_OK) {
+        printf("ERROR: Line-In SAI RX DMA failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+
+    /* Initialize DFSDM1 for onboard stereo PDM microphones */
     if (BSP_AUDIO_IN_Init(AUDIO_FS, DEFAULT_AUDIO_IN_BIT_RESOLUTION, AUDIO_CHANNELS) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_IN_Init failed!\n");
         BSP_LED_On(LED_RED);
@@ -370,7 +530,13 @@ void app_conv_loop(void)
     }
     prev_btn = btn;
 
-    /* Periodic status print every 3 seconds */
+    /* Periodic status print every 3 seconds (or immediately on auto input switch) */
+    if (g_input_changed) {
+        g_input_changed = 0;
+        printf("[INPUT] active=%s (%s)\n",
+               g_active_linein ? "Line-In" : "PDM Mic",
+               k_input_sel_names[g_input_sel]);
+    }
     if (now - last_stat_tick >= 3000U) {
         last_stat_tick = now;
         print_status();
@@ -381,6 +547,11 @@ void app_conv_loop(void)
     if (HAL_UART_Receive(&huart1, &ch, 1, 0) == HAL_OK) {
         if (ch >= '0' && ch < '0' + MODE_COUNT) {
             set_mode((reverb_mode_t)(ch - '0'));
+        } else if (ch == 'i' || ch == 'I') {
+            g_input_sel = (input_sel_t)((g_input_sel + 1) % INPUT_SEL_COUNT);
+            g_line_on_cnt = 0;
+            g_line_off_cnt = 0;
+            printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
         } else if (ch == '+' || ch == '=') {
             if (g_volume <= 90) g_volume += 5;
             if (g_audio_out_started) BSP_AUDIO_OUT_SetVolume(g_volume);

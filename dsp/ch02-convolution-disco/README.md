@@ -9,7 +9,10 @@ Audio is captured from the onboard stereo digital MEMS microphones (PDM via DFSD
 ## Hardware
 
 - **Board**: STMicroelectronics **STM32F769I-DISCO** (STM32F769NIH6, ARM Cortex-M7 @ 216 MHz, 25 MHz HSE, 16 MB external SDRAM)
-- **Audio Input**: Onboard stereo PDM MEMS microphones via **DFSDM** (`22.05 kHz`, 16-bit stereo mixed to mono + 1-pole DC blocker)
+- **Audio Input** (auto-switching):
+  - **Onboard stereo PDM MEMS microphones** via **DFSDM1** (`22.05 kHz`)
+  - **3.5 mm Line-In jack** (`CN14` / `AUDIO IN`) via **WM8994 ADC → SAI1_Block_B** (slave synchronous to `SAI1_Block_A`, circular DMA)
+  - Automatically switches to **Line-In** when input signal exceeds `-36 dBFS` for ~93 ms, and falls back to **PDM Mic** after ~3 s of silence (or override manually via `i`).
 - **Audio Output**: **3.5 mm headphone jack** (`CN13` / `AUDIO OUT`) driven by the onboard **WM8994** codec via **SAI**
   - **Wear headphones** to avoid acoustic feedback between the microphones and speakers.
 - **Serial Console**: **USART1** via the onboard **ST-LINK Virtual COM Port** (`115200 8N1`)
@@ -80,6 +83,7 @@ openocd -f board/stm32f769i-disco.cfg -c "program build/Release/disco-dsp.elf ve
 | `2` | Innocent Railway Tunnel 2.50 s (100% pure wet) |
 | `3` | York Central Hall 2.46 s (35% dry + 100% wet) |
 | `4` | York Central Hall 2.46 s (100% pure wet) |
+| `i` | Cycle input source (`Auto` → `PDM Mic` → `Line-In`) |
 | `+` / `-` | Adjust headphone volume (±5) |
 | `p` | Print current CPU load, mic peak, and overrun count |
 | `h` | Print help menu |
