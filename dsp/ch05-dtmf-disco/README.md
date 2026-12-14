@@ -1,10 +1,18 @@
-# Chapter 5: Real-Time DTMF Decoder Starter on STM32F769I-DISCO
+# Chapter 5: Real-Time DTMF Decoder on STM32F769I-DISCO
 
 ## Overview
 
-Clean starter project for Chapter 5 (`dsp/ch05-dtmf-disco`), adapted from the verified STM32F769I-DISCO audio skeleton in `dsp/ch02-convolution-disco`.
+Real-time DTMF decoder (`dsp/ch05-dtmf-disco`) implementing Chapter 5's **7+7-channel streaming Goertzel** algorithm at **8 kHz** (`N = 205`, 50% overlap / 102-sample hop) with an **800×480 DSI LCD UI** on the STM32F769I-DISCO board:
 
-Currently configured as an **8 kHz** real-time audio pass-through skeleton (`BLOCK_SIZE = 128` samples, 16.0 ms/block) with onboard stereo PDM microphone capture (DFSDM1), 3.5 mm Line-In (`SAI1_Block_B` auto/manual switch), WM8994 headphone monitoring (`CN13`), Cortex-M7 `DWT->CYCCNT` cycle benchmarking, and `USART1` serial console control—ready for adding the 8+8-channel streaming Goertzel (`N = 205`) DTMF decoder in `Core/Src/app_dtmf.c`.
+- **Audio front-end**: 8 kHz capture from onboard stereo PDM microphones (`DFSDM1`) or 3.5 mm Line-In (`SAI1_Block_B` auto/manual switch), optional headphone monitor pass-through (`CN13`), and `DWT->CYCCNT` cycle benchmarking (`BLOCK_SIZE = 128`, 16.0 ms/block).
+- **DTMF Goertzel decoder** ([dtmf_decoder.c](Core/Src/dtmf_decoder.c)):
+  - 7 fundamental frequencies (`697, 770, 852, 941` Hz low group + `1209, 1336, 1477` Hz high group) and their 7 second harmonics (`1394..2954` Hz).
+  - ITU-T Q.24-inspired level, selectivity (≥ 8 dB), twist (≤ 10 dB), energy-dominance (≥ 45%), toggleable 2nd-harmonic speech rejection (≤ −6 dB), and 2-hop debounce/inter-digit pause tracking.
+- **Zero-flicker LCD UI** ([dtmf_ui.c](Core/Src/dtmf_ui.c)):
+  - Top status bar showing input source, monitor status, CPU load, and live **2nd-Harm: ON/OFF** indicator.
+  - 7 real-time dBFS energy bars split into **LOW GROUP (Row)** and **HIGH GROUP (Col)** with fast-attack/slow-decay smoothing, `-42 dBFS` threshold line, and active row+col highlight.
+  - Lower panel displaying the last 14 decoded digits (`0–9`, `*`, `#`) rendered at 3× `Font24` (`51×72` px), highlighting the newest digit in gold.
+- **LED indicator**: `LED_GREEN` lights while a valid DTMF key is actively detected.
 
 ## Build & Flash
 
@@ -27,12 +35,14 @@ cmake --build --preset Release
 STM32_Programmer_CLI -c port=SWD -w build/Release/ch05-dtmf-disco.elf -v -rst
 ```
 
-## Serial Console Controls (`USART1` 115200 8N1)
+## Controls (`USART1` 115200 8N1 & Blue USER Button)
 
-| Key | Action |
+| Input | Action |
 | --- | --- |
-| `m` | Toggle headphone monitor pass-through (also mapped to blue **USER** button) |
+| Blue **USER** button / `2` | Toggle 2nd-harmonic guard ON/OFF (compare voice false-trigger rejection) |
+| `c` | Clear decoded digit history |
+| `m` | Toggle headphone monitor pass-through |
 | `i` | Cycle input source (`Auto` → `PDM Mic` → `Line-In`) |
 | `+` / `-` | Adjust headphone volume (±5) |
-| `p` | Print current CPU load, input peak, and overrun count |
-| `h` | Print help menu |
+| `p` | Print current CPU load, 7 tone dB levels, and history |
+| `h` / `?` | Print help menu |

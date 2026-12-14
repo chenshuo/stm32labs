@@ -1,6 +1,8 @@
 #include "app_dtmf.h"
 
 #include "arm_math.h"
+#include "dtmf_decoder.h"
+#include "dtmf_ui.h"
 #include "main.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
@@ -14,6 +16,7 @@
 #define AUDIO_FS            BSP_AUDIO_FREQUENCY_8K
 #define AUDIO_CHANNELS      2U
 #define BLOCK_SIZE          128U                /* 16.0 ms per block @ 8 kHz */
+#define BLOCK_CYCLE_BUDGET  3456000UL           /* 16.0 ms @ 216 MHz */
 
 /* Double-buffered stereo PCM buffers (half = 128 stereo frames = 256 uint16_t) */
 #define HALF_STEREO_LEN     (BLOCK_SIZE * AUDIO_CHANNELS)
@@ -62,6 +65,10 @@ static float g_dc_x1 = 0.0f;
 static float g_dc_y1 = 0.0f;
 static float g_line_dc_x1 = 0.0f;
 static float g_line_dc_y1 = 0.0f;
+
+/* DTMF decoder and LCD state */
+static dtmf_decoder_t g_dtmf;
+static uint8_t        g_lcd_ok = 0;
 
 /* Runtime state */
 static volatile buf_state_t g_rec_state = BUF_NONE;
@@ -273,9 +280,15 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
         g_last_peak = mic_peak;
     }
 
-    /* TODO: Feed g_in_buf[0..BLOCK_SIZE-1] into 8-tone + 8-harmonic streaming Goertzel (N = 205) */
+    /* 2. Feed mono float block into streaming 7+7 Goertzel DTMF decoder (N = 205) */
+    dtmf_decoder_process(&g_dtmf, g_in_buf, BLOCK_SIZE);
+    if (g_dtmf.active_digit != '\0') {
+        BSP_LED_On(LED_GREEN);
+    } else {
+        BSP_LED_Off(LED_GREEN);
+    }
 
-    /* 2. Optional headphone monitor pass-through */
+    /* 3. Optional headphone monitor pass-through */
     if (g_monitor_on) {
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
             int32_t s = __SSAT((int32_t)(g_in_buf[i] * 32767.0f), 16);
@@ -294,41 +307,50 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
 
 static void print_status(void)
 {
-    /* Budget per 128-sample block at 8000 Hz @ 216 MHz = 3,456,000 cycles (16.0 ms) */
-    const uint32_t budget = 3456000UL;
-    uint32_t pct_x100 = (uint32_t)(((uint64_t)g_last_cycles * 10000ULL) / budget);
+    uint32_t pct_x100 = (uint32_t)(((uint64_t)g_last_cycles * 10000ULL) / BLOCK_CYCLE_BUDGET);
     uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    printf("[DTMF] mon=%u in=%s v=%u cyc=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
+    printf("[DTMF] mon=%u in=%s v=%u h2=%s act=%c seq=\"%s\" cyc=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
            (unsigned)g_monitor_on,
            g_active_linein ? "LINE" : "MIC",
            (unsigned)g_volume,
+           g_dtmf.harm_check_en ? "ON" : "OFF",
+           g_dtmf.active_digit ? g_dtmf.active_digit : '-',
+           g_dtmf.history,
            (unsigned long)g_last_cycles,
            (unsigned long)(pct_x100 / 100U),
            (unsigned long)(pct_x100 % 100U),
            (unsigned long)peak_pct,
            (unsigned long)g_overruns);
+    printf("       dB: 697=%d 770=%d 852=%d 941=%d | 1209=%d 1336=%d 1477=%d\n",
+           (int)g_dtmf.tone_db[0], (int)g_dtmf.tone_db[1],
+           (int)g_dtmf.tone_db[2], (int)g_dtmf.tone_db[3],
+           (int)g_dtmf.tone_db[4], (int)g_dtmf.tone_db[5], (int)g_dtmf.tone_db[6]);
+}
+
+static void toggle_harm_check(void)
+{
+    dtmf_decoder_set_harm_check(&g_dtmf, !g_dtmf.harm_check_en);
+    printf("[DTMF] 2nd-harmonic check %s\n", g_dtmf.harm_check_en ? "ON" : "OFF");
 }
 
 static void toggle_monitor(void)
 {
     g_monitor_on = !g_monitor_on;
-    if (g_monitor_on) {
-        BSP_LED_On(LED_GREEN);
-    } else {
-        BSP_LED_Off(LED_GREEN);
-    }
     printf("[MON] headphone monitor %s\n", g_monitor_on ? "ON" : "MUTED");
 }
 
 static void print_help(void)
 {
     printf("Controls (USART1 115200 8N1 or blue USER button):\n");
-    printf("  m   : Toggle headphone monitor pass-through (current: %s)\n",
+    printf("  USER btn / 2 : Toggle 2nd-harmonic guard (current: %s)\n",
+           g_dtmf.harm_check_en ? "ON" : "OFF");
+    printf("  c            : Clear decoded digit history\n");
+    printf("  m            : Toggle headphone monitor pass-through (current: %s)\n",
            g_monitor_on ? "ON" : "MUTED");
-    printf("  i   : Cycle input source (Auto / Mic / Line-In)\n");
-    printf("  +/- : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
-    printf("  p   : Print CPU load & input peak\n");
-    printf("  h   : Show this help\n\n");
+    printf("  i            : Cycle input source (Auto / Mic / Line-In)\n");
+    printf("  +/-          : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
+    printf("  p            : Print CPU load, tone dB levels & history\n");
+    printf("  h / ?        : Show this help\n\n");
 }
 
 /* ---------- Public entry points ---------- */
@@ -340,8 +362,19 @@ void app_dtmf_init(void)
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
-    printf("\n\n=== STM32F769I-DISCO Chapter 5 DTMF Starter (8 kHz Audio Skeleton) ===\n");
+    printf("\n\n=== STM32F769I-DISCO Chapter 5 Real-Time DTMF Decoder (8 kHz Goertzel N=205) ===\n");
     printf("fs=8000 Hz, B=%u (16.0 ms)\n", (unsigned)BLOCK_SIZE);
+
+    dtmf_decoder_init(&g_dtmf);
+
+    /* Bring up SDRAM + 800x480 DSI LCD BEFORE starting audio DMA so display init delays never cause overruns */
+    g_lcd_ok = dtmf_ui_init();
+    if (g_lcd_ok) {
+        printf("LCD 800x480 initialized.\n");
+    } else {
+        printf("WARNING: LCD init failed, running headless.\n");
+    }
+
     printf("PLEASE WEAR HEADPHONES (3.5 mm jack) or press 'm' to mute monitor!\n");
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
@@ -374,9 +407,6 @@ void app_dtmf_init(void)
     }
     BSP_AUDIO_IN_AllocScratch(g_scratch, SCRATCH_BUFF_SIZE);
 
-    if (g_monitor_on) {
-        BSP_LED_On(LED_GREEN);
-    }
     print_help();
 
     g_overruns = 0;
@@ -393,7 +423,9 @@ void app_dtmf_loop(void)
     static uint8_t  prev_btn = 0;
     static uint32_t last_btn_tick = 0;
     static uint32_t last_stat_tick = 0;
+    static uint32_t last_ui_tick = 0;
 
+    /* 1. Highest priority: service completed DMA audio half-buffer */
     buf_state_t state = g_rec_state;
     if (state != BUF_NONE) {
         g_rec_state = BUF_NONE;
@@ -407,19 +439,24 @@ void app_dtmf_loop(void)
         } else {
             process_audio_block(&g_rec_buf[HALF_STEREO_LEN], &g_play_buf[HALF_STEREO_LEN]);
         }
+
+        char new_d = dtmf_decoder_pop_new_digit(&g_dtmf);
+        if (new_d != '\0') {
+            printf("[KEY] '%c'  seq=\"%s\"\n", new_d, g_dtmf.history);
+        }
     }
 
     uint32_t now = HAL_GetTick();
 
-    /* Non-blocking blue USER button debounce */
+    /* 2. Non-blocking blue USER button debounce: toggles 2nd-harmonic guard */
     uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
     if (btn && !prev_btn && (now - last_btn_tick >= 150U)) {
         last_btn_tick = now;
-        toggle_monitor();
+        toggle_harm_check();
     }
     prev_btn = btn;
 
-    /* Periodic status print every 3 seconds (or immediately on auto input switch) */
+    /* 3. Periodic status print & auto input log */
     if (g_input_changed) {
         g_input_changed = 0;
         printf("[INPUT] active=%s (%s)\n",
@@ -431,10 +468,15 @@ void app_dtmf_loop(void)
         print_status();
     }
 
-    /* Non-blocking single-char serial command poll */
+    /* 4. Non-blocking single-char serial command poll */
     uint8_t ch = 0;
     if (HAL_UART_Receive(&huart1, &ch, 1, 0) == HAL_OK) {
-        if (ch == 'm' || ch == 'M') {
+        if (ch == '2') {
+            toggle_harm_check();
+        } else if (ch == 'c' || ch == 'C') {
+            dtmf_decoder_clear_history(&g_dtmf);
+            printf("[DTMF] history cleared\n");
+        } else if (ch == 'm' || ch == 'M') {
             toggle_monitor();
         } else if (ch == 'i' || ch == 'I') {
             g_input_sel = (input_sel_t)((g_input_sel + 1) % INPUT_SEL_COUNT);
@@ -451,8 +493,29 @@ void app_dtmf_loop(void)
             print_status();
         } else if (ch == 'p' || ch == 'P') {
             print_status();
-        } else if (ch == 'h' || ch == 'H') {
+        } else if (ch == 'h' || ch == 'H' || ch == '?') {
             print_help();
         }
+    }
+
+    /* 5. Refresh 800x480 LCD UI dirty regions at ~20 Hz (idle time only) */
+    if (g_lcd_ok && (now - last_ui_tick >= 50U)) {
+        last_ui_tick = now;
+
+        dtmf_ui_state_t ui;
+        memcpy(ui.tone_db, g_dtmf.tone_db, sizeof(ui.tone_db));
+        ui.active_row = g_dtmf.active_row;
+        ui.active_col = g_dtmf.active_col;
+        ui.active_digit = g_dtmf.active_digit;
+        ui.harm_check_en = g_dtmf.harm_check_en;
+        ui.harm_rejected = g_dtmf.harm_rejected;
+        ui.monitor_on = g_monitor_on;
+        ui.active_linein = g_active_linein;
+        ui.cpu_pct_x10 = (uint32_t)(((uint64_t)g_last_cycles * 1000ULL) / BLOCK_CYCLE_BUDGET);
+        ui.history = g_dtmf.history;
+        ui.history_len = g_dtmf.history_len;
+        ui.history_seq = g_dtmf.history_seq;
+        ui.total_digits = g_dtmf.total_digits;
+        dtmf_ui_update(&ui);
     }
 }

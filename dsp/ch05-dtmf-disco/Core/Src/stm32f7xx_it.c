@@ -60,6 +60,9 @@
 extern DFSDM_Filter_HandleTypeDef hAudioInTopLeftFilter;
 extern DFSDM_Filter_HandleTypeDef hAudioInTopRightFilter;
 extern SAI_HandleTypeDef          haudio_out_sai;
+extern LTDC_HandleTypeDef         hltdc_discovery;
+extern DMA2D_HandleTypeDef        hdma2d_discovery;
+extern DSI_HandleTypeDef          hdsi_discovery;
 /* USER CODE END EV */
 
 /******************************************************************************/
@@ -214,5 +217,20 @@ void DMA2_Stream5_IRQHandler(void)
 void DMA2_Stream1_IRQHandler(void)
 {
   HAL_DMA_IRQHandler(haudio_out_sai.hdmatx);
+}
+
+void LTDC_IRQHandler(void)
+{
+  HAL_LTDC_IRQHandler(&hltdc_discovery);
+}
+
+void DMA2D_IRQHandler(void)
+{
+  HAL_DMA2D_IRQHandler(&hdma2d_discovery);
+}
+
+void DSI_IRQHandler(void)
+{
+  HAL_DSI_IRQHandler(&hdsi_discovery);
 }
 /* USER CODE END 1 */
