@@ -81,3 +81,14 @@ openocd -f board/stm32f769i-disco.cfg -c "program build/Release/disco-dsp.elf ve
 | `+` / `-` | Adjust headphone volume (±5) |
 | `p` | Print current CPU load, mic peak, and overrun count |
 | `h` | Print help menu |
+
+## Measured Performance
+
+Measured on **STM32F769I-DISCO** @ 216 MHz (`fs = 22,050 Hz`, `B = 512` samples, block budget = `5,015,510` cycles / `23.22 ms`):
+
+| Mode | Cycles / 512-sample block | Time / block | CPU Load |
+| --- | ---: | ---: | ---: |
+| `0` — Dry pass-through | `24,657` | `0.11 ms` | `0.5%` |
+| `1` — Tunnel 2.5 s (35% dry + 100% wet) | `2,835,204` | `13.13 ms` | `56.5%` |
+| `2` — Tunnel 2.5 s (100% pure wet) | `2,835,477` | `13.13 ms` | `56.5%` |
+

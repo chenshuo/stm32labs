@@ -231,9 +231,9 @@ static void print_status(void)
     const uint32_t budget = 5015510UL;
     uint32_t pct_x10 = (uint32_t)(((uint64_t)g_last_cycles * 1000ULL) / budget);
     uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    printf("[REVERB] mode=%d (%s) | vol=%u | cyc=%lu (%lu.%lu%% CPU) | peak=%lu%% | ovr=%lu\n",
+    /* Keep line compact (~45 B = ~3.9 ms @ 115200 bps) to stay well inside 23.2 ms block */
+    printf("[CONV] m=%d v=%u cyc=%lu (%lu.%lu%%) pk=%lu%% ovr=%lu\n",
            (int)g_mode,
-           k_mode_names[g_mode],
            (unsigned)g_volume,
            (unsigned long)g_last_cycles,
            (unsigned long)(pct_x10 / 10U),
@@ -251,7 +251,7 @@ static void set_mode(reverb_mode_t m)
     } else {
         BSP_LED_On(LED_GREEN);
     }
-    print_status();
+    printf("[MODE] %d: %s\n", (int)g_mode, k_mode_names[g_mode]);
 }
 
 static void print_help(void)
@@ -298,6 +298,15 @@ void app_conv_init(void)
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_play_buf, 0, sizeof(g_play_buf));
 
+    /* Initialize Audio OUT (WM8994 + SAI1) BEFORE starting Audio IN recording
+     * so WM8994 init delays and PLLI2S setup cannot disturb DMA phase alignment. */
+    if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE, g_volume, AUDIO_FS) != AUDIO_OK) {
+        printf("ERROR: BSP_AUDIO_OUT_Init failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+    BSP_AUDIO_OUT_SetAudioFrameSlot(CODEC_AUDIOFRAME_SLOT_02);
+
     if (BSP_AUDIO_IN_Init(AUDIO_FS, DEFAULT_AUDIO_IN_BIT_RESOLUTION, AUDIO_CHANNELS) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_IN_Init failed!\n");
         BSP_LED_On(LED_RED);
@@ -305,19 +314,22 @@ void app_conv_init(void)
     }
     BSP_AUDIO_IN_AllocScratch(g_scratch, SCRATCH_BUFF_SIZE);
 
+    print_help();
+    set_mode(MODE_TUNNEL_MIX);
+
+    g_overruns = 0;
+    g_rec_state = BUF_NONE;
     if (BSP_AUDIO_IN_Record(g_rec_buf, FULL_STEREO_LEN) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_IN_Record failed!\n");
         BSP_LED_On(LED_RED);
         Error_Handler();
     }
-
-    print_help();
-    set_mode(MODE_TUNNEL_MIX);
 }
 
 void app_conv_loop(void)
 {
     static uint8_t  prev_btn = 0;
+    static uint32_t last_btn_tick = 0;
     static uint32_t last_stat_tick = 0;
 
     buf_state_t state = g_rec_state;
@@ -327,34 +339,27 @@ void app_conv_loop(void)
         if (state == BUF_HALF) {
             process_audio_block(&g_rec_buf[0], &g_play_buf[0]);
             if (!g_audio_out_started) {
-                if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE, g_volume, AUDIO_FS) != AUDIO_OK) {
-                    printf("ERROR: BSP_AUDIO_OUT_Init failed!\n");
-                    BSP_LED_On(LED_RED);
-                    Error_Handler();
-                }
-                BSP_AUDIO_OUT_SetAudioFrameSlot(CODEC_AUDIOFRAME_SLOT_02);
-                /* BSP_AUDIO_OUT_Play takes buffer size in BYTES */
+                /* Start playback right after the first half-buffer is ready so
+                 * SAI DMA reads [0..HALF-1] while DFSDM DMA records [HALF..FULL-1]. */
                 BSP_AUDIO_OUT_Play(g_play_buf, FULL_STEREO_LEN * sizeof(uint16_t));
                 g_audio_out_started = 1;
-                printf("Audio loopback + UPOLA convolution started!\n");
             }
         } else {
             process_audio_block(&g_rec_buf[HALF_STEREO_LEN], &g_play_buf[HALF_STEREO_LEN]);
         }
     }
 
-    /* Blue USER button cycles Dry -> Tunnel Mix -> Tunnel Pure Wet */
+    uint32_t now = HAL_GetTick();
+
+    /* Non-blocking blue USER button debounce (avoids HAL_Delay audio overruns) */
     uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
-    if (btn && !prev_btn) {
-        HAL_Delay(20);
-        if (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET) {
-            set_mode((reverb_mode_t)((g_mode + 1) % MODE_COUNT));
-        }
+    if (btn && !prev_btn && (now - last_btn_tick >= 150U)) {
+        last_btn_tick = now;
+        set_mode((reverb_mode_t)((g_mode + 1) % MODE_COUNT));
     }
     prev_btn = btn;
 
     /* Periodic status print every 3 seconds */
-    uint32_t now = HAL_GetTick();
     if (now - last_stat_tick >= 3000U) {
         last_stat_tick = now;
         print_status();
