@@ -1,6 +1,7 @@
 #include "app_conv.h"
 
 #include "arm_math.h"
+#include "ir_hall.h"
 #include "ir_tunnel.h"
 #include "main.h"
 #include "stm32f769i_discovery.h"
@@ -17,7 +18,7 @@
 #define AUDIO_CHANNELS      2U
 #define BLOCK_SIZE          IR_TUNNEL_BLOCK     /* 512 mono samples (23.22 ms) */
 #define FFT_SIZE            IR_TUNNEL_FFT       /* 1024-pt real FFT */
-#define N_PARTS             IR_TUNNEL_PARTS     /* 108 partitions (~2.50 s) */
+#define MAX_PARTS           ((IR_TUNNEL_PARTS > IR_HALL_PARTS) ? IR_TUNNEL_PARTS : IR_HALL_PARTS)
 
 /* Double-buffered stereo PCM buffers (half = 512 stereo frames = 1024 uint16_t) */
 #define HALF_STEREO_LEN     (BLOCK_SIZE * AUDIO_CHANNELS)
@@ -34,13 +35,17 @@ typedef enum {
     MODE_DRY = 0,
     MODE_TUNNEL_MIX,
     MODE_TUNNEL_WET,
+    MODE_HALL_MIX,
+    MODE_HALL_WET,
     MODE_COUNT
 } reverb_mode_t;
 
 static const char *k_mode_names[MODE_COUNT] = {
     "Dry Pass-through (original voice)",
-    "Innocent Railway Tunnel 2.5s (35% dry + 100% wet)",
-    "Innocent Railway Tunnel 2.5s (100% pure wet)"
+    "Innocent Railway Tunnel 2.50s (35% dry + 100% wet)",
+    "Innocent Railway Tunnel 2.50s (100% pure wet)",
+    "York Central Hall 2.46s (35% dry + 100% wet)",
+    "York Central Hall 2.46s (100% pure wet)"
 };
 
 /* DMA audio buffers in internal SRAM */
@@ -134,7 +139,7 @@ void BSP_AUDIO_OUT_Error_CallBack(void)
 
 static void upola_reset(void)
 {
-    memset(g_fdl, 0, (size_t)N_PARTS * FFT_SIZE * sizeof(float));
+    memset(g_fdl, 0, (size_t)MAX_PARTS * FFT_SIZE * sizeof(float));
     memset(g_ola_tail, 0, sizeof(g_ola_tail));
     g_fdl_head = 0;
 }
@@ -195,19 +200,23 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
     memset(&g_fft_tmp[BLOCK_SIZE], 0, BLOCK_SIZE * sizeof(float));
     arm_rfft_fast_f32(&g_rfft, g_fft_tmp, g_fdl[g_fdl_head], 0);
 
-    /* 3. Frequency-domain partitioned convolution across all N_PARTS segments */
+    /* 3. Frequency-domain partitioned convolution across all segments */
+    const int is_hall = (g_mode == MODE_HALL_MIX || g_mode == MODE_HALL_WET);
+    const float (*ir_fd)[FFT_SIZE] = is_hall ? ir_hall_fd : ir_tunnel_fd;
+    const uint32_t n_parts = is_hall ? IR_HALL_PARTS : IR_TUNNEL_PARTS;
+
     memset(g_fft_acc, 0, sizeof(g_fft_acc));
     uint32_t idx = g_fdl_head;
-    for (uint32_t p = 0; p < N_PARTS; p++) {
-        cmac_rfft_packed(g_fft_acc, g_fdl[idx], ir_tunnel_fd[p]);
-        idx = (idx == 0U) ? (N_PARTS - 1U) : (idx - 1U);
+    for (uint32_t p = 0; p < n_parts; p++) {
+        cmac_rfft_packed(g_fft_acc, g_fdl[idx], ir_fd[p]);
+        idx = (idx == 0U) ? (MAX_PARTS - 1U) : (idx - 1U);
     }
-    g_fdl_head = (g_fdl_head + 1U) % N_PARTS;
+    g_fdl_head = (g_fdl_head + 1U) % MAX_PARTS;
 
     /* 4. Inverse real FFT + Overlap-Add + dry/wet mix */
     arm_rfft_fast_f32(&g_rfft, g_fft_acc, g_fft_tmp, 1);
 
-    const float dry_gain = (g_mode == MODE_TUNNEL_MIX) ? 0.35f : 0.0f;
+    const float dry_gain = (g_mode == MODE_TUNNEL_MIX || g_mode == MODE_HALL_MIX) ? 0.35f : 0.0f;
     const float wet_gain = 1.0f;
 
     for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
@@ -258,8 +267,10 @@ static void print_help(void)
 {
     printf("Controls (USART1 115200 8N1 or blue USER button):\n");
     printf("  0   : Dry pass-through (original mic -> headphone)\n");
-    printf("  1   : Innocent Railway Tunnel 2.5s (35%% dry + 100%% wet)\n");
-    printf("  2   : Innocent Railway Tunnel 2.5s (100%% pure wet)\n");
+    printf("  1   : Innocent Railway Tunnel 2.50s (35%% dry + 100%% wet)\n");
+    printf("  2   : Innocent Railway Tunnel 2.50s (100%% pure wet)\n");
+    printf("  3   : York Central Hall 2.46s (35%% dry + 100%% wet)\n");
+    printf("  4   : York Central Hall 2.46s (100%% pure wet)\n");
     printf("  +/- : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
     printf("  p   : Print CPU load & mic peak\n");
     printf("  h   : Show this help\n\n");
@@ -275,8 +286,8 @@ void app_conv_init(void)
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
     printf("\n\n=== STM32F769I-DISCO Chapter 2 Real-Time Convolution Reverb ===\n");
-    printf("fs=22050 Hz, B=%u (23.2 ms), N=%u, parts=%u (2.50 s Tunnel IR)\n",
-           (unsigned)BLOCK_SIZE, (unsigned)FFT_SIZE, (unsigned)N_PARTS);
+    printf("fs=22050 Hz, B=%u (23.2 ms), N=%u, Tunnel=%u parts (2.50s), Hall=%u parts (2.46s)\n",
+           (unsigned)BLOCK_SIZE, (unsigned)FFT_SIZE, (unsigned)IR_TUNNEL_PARTS, (unsigned)IR_HALL_PARTS);
     printf("PLEASE WEAR HEADPHONES (3.5 mm jack) to avoid acoustic feedback!\n");
 
     if (BSP_SDRAM_Init() != SDRAM_OK) {
@@ -286,7 +297,7 @@ void app_conv_init(void)
     }
     printf("SDRAM OK (FDL at 0x%08lX, %lu KB)\n",
            (unsigned long)SDRAM_DEVICE_ADDR,
-           (unsigned long)((N_PARTS * FFT_SIZE * sizeof(float)) / 1024U));
+           (unsigned long)((MAX_PARTS * FFT_SIZE * sizeof(float)) / 1024U));
 
     if (arm_rfft_fast_init_f32(&g_rfft, FFT_SIZE) != ARM_MATH_SUCCESS) {
         printf("ERROR: arm_rfft_fast_init_f32 failed!\n");

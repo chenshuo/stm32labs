@@ -2,7 +2,7 @@
 
 ## Overview
 
-This lab implements real-time **2.50-second convolution reverb** (using the *Innocent Railway Tunnel* impulse response from Chapter 2) at **22.05 kHz** on the STM32F769I-DISCO board.
+This lab implements real-time **2.5-second convolution reverb** (using both the *Innocent Railway Tunnel* and *York Central Hall* impulse responses from Chapter 2) at **22.05 kHz** on the STM32F769I-DISCO board.
 
 Audio is captured from the onboard stereo digital MEMS microphones (PDM via DFSDM), convolved in real time with a 108-partition FFT impulse response using **Uniformly Partitioned Overlap-Add (UPOLA)** via ARM CMSIS-DSP, and played back through the 3.5 mm headphone jack (WM8994 codec).
 
@@ -76,8 +76,10 @@ openocd -f board/stm32f769i-disco.cfg -c "program build/Release/disco-dsp.elf ve
 | Key | Action |
 | --- | --- |
 | `0` | Dry pass-through (original mic → headphone) |
-| `1` | Innocent Railway Tunnel 2.5 s (35% dry + 100% wet) |
-| `2` | Innocent Railway Tunnel 2.5 s (100% pure wet) |
+| `1` | Innocent Railway Tunnel 2.50 s (35% dry + 100% wet) |
+| `2` | Innocent Railway Tunnel 2.50 s (100% pure wet) |
+| `3` | York Central Hall 2.46 s (35% dry + 100% wet) |
+| `4` | York Central Hall 2.46 s (100% pure wet) |
 | `+` / `-` | Adjust headphone volume (±5) |
 | `p` | Print current CPU load, mic peak, and overrun count |
 | `h` | Print help menu |

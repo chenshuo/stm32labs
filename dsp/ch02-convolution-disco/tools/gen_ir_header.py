@@ -6,6 +6,9 @@ Usage:
     python3 tools/gen_ir_header.py \
         data/middle_tunnel_1way_mono.flac \
         Core/Inc/ir_tunnel.h --name ir_tunnel --sr 22050 --block 512 --max-sec 2.5
+    python3 tools/gen_ir_header.py \
+        data/ir_row_1l_sl_centre_ch2.flac \
+        Core/Inc/ir_hall.h --name ir_hall --sr 22050 --block 512 --max-sec 2.5
 """
 import argparse
 import os
