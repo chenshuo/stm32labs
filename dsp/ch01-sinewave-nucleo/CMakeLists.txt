@@ -45,6 +45,14 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/app_osc.c
+    Core/Src/osc_core.c
+)
+
+# Keep oscillators and DWT cycle benchmark optimized even under Debug preset
+set_source_files_properties(
+    Core/Src/osc_core.c
+    Core/Src/app_osc.c
+    PROPERTIES COMPILE_OPTIONS "-O2"
 )
 
 # Add include paths

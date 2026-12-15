@@ -1,91 +1,69 @@
-# Chapter 1: Digital Sine-Wave Oscillator on NUCLEO-F767ZI
+# Chapter 1: Dual-Channel 48 kHz Oscillator Comparison on NUCLEO-F767ZI
 
 ## Overview
 
-This lab implements a real-time **48 kHz** sine-wave signal generator on the STM32 internal 12-bit DAC and compares five digital oscillator algorithms (corresponding to Chapter 1 DLTI oscillators):
+Companion hardware lab for Chapter 1 (`Section 1.8.3`, `dsp/ch01-sinewave-nucleo`) using **both** synchronized 12-bit DAC channels on the **NUCLEO-F767ZI** at an exact **48 kHz** sample rate:
 
-1. **Direct Form (`float32`)**: $y[n] = (2\cos\omega)\,y[n-1] - y[n-2]$
-2. **Gordon-Smith Coupled Form (`float32`)**: $x \leftarrow x - \varepsilon y,\; y \leftarrow y + \varepsilon x$ where $\varepsilon = 2\sin(\omega/2)$
-3. **Direct Form (fixed-point Q14)**: Q14 coefficient and Q14 state with saturating arithmetic (`__SSAT`)
-4. **Gordon-Smith Coupled Form (fixed-point Q14)**: Q14 coupled-form recurrence with saturating arithmetic
-5. **`libm` `sinf()` reference**: phase accumulator calling `sinf()`
+- **`PA4` (`DAC_OUT1`, CN7 pin 17 / D24) — 32-bit Phase-Accumulator DDS Reference** (crystal-locked, 11.2 μHz resolution):
+  - **Square** (rising edge synchronized to $n=0$, ideal oscilloscope trigger)
+  - **Sawtooth**
+  - **16,384-entry 12-bit full-cycle Sine LUT** ($\text{sin}(\omega n)$, quadrature to `PA5` for XY Lissajous circle display)
+- **`PA5` (`DAC_OUT2`, CN7 pin 10 / D13) — 10 Selectable Sine Algorithms (`0`–`9`)**:
+  0. **`libm sinf()` reference** (phase accumulator + single-precision polynomial trig)
+  1. **Direct Form Q15** (Q1.14 coefficient, Q15 state)
+  2. **Rotation Matrix Q15** (rounded `cos`/`sin` Q15 matrix)
+  3. **Gordon-Smith Q15 (truncating)** (arithmetic shift without rounding -> shows $+0.5\,\text{LSB}/\varepsilon$ DC bias)
+  4. **Gordon-Smith Q15 (rounding)** (`+ (1 << 14)` before `>> 15` -> eliminates DC bias)
+  5. **Direct Form Q31** (Q1.30 coefficient, Q31 state)
+  6. **Gordon-Smith Q31** (book primary recommendation, default)
+  7. **Direct Form `float32`**
+  8. **Gordon-Smith `float32`**
+  9. **Gordon-Smith `double`** (hardware double-precision FPU on Cortex-M7)
 
-On startup (and on demand), the firmware runs a Cortex-M7 DWT cycle-counter benchmark across all five modes and outputs the results over the ST-LINK Virtual COM port. You can switch oscillator modes, select preset frequencies (20 Hz to 5 kHz), or run a stepped frequency sweep (100 Hz to 20 kHz) to inspect waveform quality, low-frequency numerical stability, and CPU cost.
+On startup (and on pressing `r`), the firmware runs a Cortex-M7 `DWT->CYCCNT` **1,000,000-sample** benchmark across all 10 `PA5` algorithms and the 3 `PA4` DDS waveforms.
 
 ## Hardware
 
-- **Board**: STMicroelectronics **NUCLEO-F767ZI** (Nucleo-144, STM32F767ZIT6, ARM Cortex-M7 @ 216 MHz, I-Cache enabled)
-- **DAC Output**: **PA4** (`DAC_OUT1`, ST Zio **D24** / **CN7 pin 17**, or ST morpho **CN11 pin 32**; note: 3.3 V only, not 5 V tolerant)
-  - 12-bit right-aligned, internal output buffer enabled
-  - Midpoint `2048`, amplitude `±1800` (approx. 0.2 V – 3.1 V at 3.3 V VREF, avoiding rail clipping)
-- **Serial Console**: **USART3** (`PD8` TX / `PD9` RX) via the onboard **ST-LINK Virtual COM Port** (`115200 8N1`)
-- **Onboard UI**:
-  - **USER button** (blue, `PC13`): cycles through the 5 oscillator modes
-  - **LD1** (green): 2 Hz heartbeat LED
-  - **LD2** (blue): toggles on each USER button press
-
-## Implementation
-
-- **Exact 48 kHz Sample Clock**: SYSCLK runs at 216 MHz (`APB1` timer clock = 108 MHz). **TIM6** (`PSC = 0`, `ARR = 2249`) triggers `TIM_TRGO_UPDATE` at $108\text{ MHz} / 2250 = 48{,}000\text{ Hz}$.
-- **Ping-Pong DMA Streaming**: **DMA1 Stream 5 (Channel 7)** streams a 256-sample `uint16_t` circular buffer (`2 × 128` samples) to `DAC_CHANNEL_1` paced by `TIM6_TRGO`. The half-transfer (`HAL_DAC_ConvHalfCpltCallbackCh1`) and transfer-complete (`HAL_DAC_ConvCpltCallbackCh1`) callbacks refill the inactive 128-sample half-buffer (~2.67 ms per block) and record the block execution time using `DWT->CYCCNT`.
-- **Code Layout**:
-  - `nucleo-sinewave.ioc` & `Core/Src/{main,dac,dma,tim,usart,gpio}.c`: CubeMX peripheral initialization
-  - `Core/Src/app_osc.c` & `Core/Inc/app_osc.h`: all 5 oscillator implementations, DWT benchmark, LED/button handling, and UART CLI
+- **Board**: STMicroelectronics **NUCLEO-F767ZI** (`STM32F767ZIT6` @ 216 MHz, I-Cache enabled)
+- **DAC Channels**: Synchronous 32-bit DMA (`DAC->DHR12RD` = `(PA5 << 16) | PA4`), `TIM6` ($108\text{ MHz} / 2250 = 48{,}000\text{ Hz}$), amplitude $A = 0.8$ (`410..3686`, ~0.33–2.97 V at 3.3 V VREF to avoid rail clipping; 3.3 V max, not 5 V tolerant):
+  - **CH1 / Trigger (`PA4`)**: **CN7 pin 17** (`D24`)
+  - **CH2 / Oscillator Under Test (`PA5`)**: **CN7 pin 10** (`D13`; green `LD1` is on `PB0`, so `PA5` has no LED load conflict)
+- **Serial Console**: **USART3** (`PD8` TX / `PD9` RX) via **ST-LINK Virtual COM Port** (`115200 8N1`)
+- **LEDs & Button**:
+  - **USER button** (blue, `PC13`): cycles `PA5` mode `0` → `9`
+  - **LD1** (green, `PB0`): 2 Hz heartbeat
+  - **LD2** (blue, `PB7`): toggles on each USER button press
+  - **LD3** (red, `PB14`): latches ON if a DAC DMA underrun occurs
 
 ## Build & Flash
-
-### Prerequisites
-
-- `arm-none-eabi-gcc`
-- `cmake` (>= 3.22) and `ninja`
-- A flashing tool such as `STM32_Programmer_CLI`, `openocd`, or `st-flash`
-
-### Build
-
-Use the `Release` preset when measuring cycle counts:
 
 ```bash
 cmake --preset Release
 cmake --build --preset Release
-```
-
-(`Debug` preset is also available via `cmake --preset Debug && cmake --build --preset Debug`.)
-
-### Flash
-
-Using STM32CubeProgrammer CLI:
-
-```bash
 STM32_Programmer_CLI -c port=SWD -w build/Release/nucleo-sinewave.elf -v -rst
 ```
 
-Or using OpenOCD:
-
-```bash
-openocd -f board/st_nucleo_f7.cfg -c "program build/Release/nucleo-sinewave.elf verify reset exit"
-```
-
-## How to Test
-
-1. Connect the **NUCLEO-F767ZI** ST-LINK USB port to your host PC.
-2. Open the ST-LINK Virtual COM port at **115200 8N1**, for example:
-   ```bash
-   picocom -b 115200 /dev/ttyACM0
-   ```
-3. Press the black **RESET** button on the board. You will see the startup banner, the DWT cycle benchmark table for all 5 modes, and the command menu.
-4. Connect an oscilloscope probe to **PA4** (**CN7 pin 17 / D24** on ST Zio, or **CN11 pin 32** on ST morpho) and **GND** (you can also AC-couple PA4 through a series capacitor into an audio line-in or spectrum analyzer).
-5. Control the generator via single-key commands in the serial terminal (or press the blue **USER** button to cycle modes):
+## Controls (`USART3` 115200 8N1)
 
 | Key | Action |
 | --- | --- |
-| `1` – `5` | Select oscillator mode (1: Direct `f32`, 2: Coupled `f32`, 3: Direct Q14, 4: Coupled Q14, 5: `sinf()`) |
-| `a` – `e` | Preset frequency: `a` = 20 Hz, `b` = 100 Hz, `c` = 440 Hz, `d` = 1 kHz, `e` = 5 kHz |
+| `0` – `9` | Select `PA5` oscillator (`0`: `sinf`, `1`: DF-Q15, `2`: RotMat-Q15, `3`: GS-Q15 trunc, `4`: GS-Q15 round, `5`: DF-Q31, `6`: GS-Q31, `7`: DF-f32, `8`: GS-f32, `9`: GS-f64) |
+| **USER** btn | Cycle `PA5` mode `0` – `9` |
+| `w` | Cycle `PA4` DDS reference (`Square` → `Sawtooth` → `Sine LUT 16384`) |
+| `a` – `f` | Preset frequency: `a` = 20 Hz, `b` = 60 Hz, `c` = 100 Hz, `d` = 440 Hz, `e` = 1 kHz, `f` = 5 kHz |
 | `s` | Toggle stepped frequency sweep (100 Hz – 20 kHz, 1 s per step) |
-| `r` | Re-run the DWT cycle benchmark |
-| `h` | Print help menu |
+| `r` | Re-run the 1,000,000-sample DWT cycle benchmark |
+| `p` | Print current configuration & block cycle count |
+| `h` / `?` | Print help menu |
 
-### Things to Observe
+### Oscilloscope Experiments to Observe
 
-- **CPU Cost (`r`)**: Compare `cycles/sample` between recursive oscillators (Direct / Gordon-Smith) and `sinf()`.
-- **Low-Frequency Quantization (`a` = 20 Hz)**: Switch between mode `3` (Direct Form Q14) and mode `4` (Gordon-Smith Coupled Q14) at 20 Hz to observe how pole quantization affects the Direct Form when $\omega \ll 1$, whereas the coupled form remains well-behaved.
-- **Zero-Order Hold Staircase (`e` = 5 kHz or `s` sweep)**: Notice the DAC ZOH steps at higher frequencies since there is no analog reconstruction filter on PA4.
+- **20 Hz (`a`) Triggered on `PA4` Square (`w`)**:
+  - Mode `1` (**Direct Form Q15**): stalls at constant ~2.97 V DC (`2*cos(w)` rounds to `2.0`).
+  - Mode `2` (**RotMat Q15**): visibly decays toward 1.65 V midpoint ($\det < 1$).
+  - Mode `3` vs `4` (**GS Q15 trunc vs round**): switching `3` ↔ `4` makes the $+0.5\,\text{LSB}/\varepsilon$ (~+19 mV) DC offset jump into view / vanish.
+  - Mode `6` (**GS Q31**): rock-steady amplitude and zero DC offset.
+- **100 Hz (`c`) Drift & XY Lissajous**:
+  - Trigger on `PA4` Square: Mode `1` (**Direct Form Q15**, ~103–104 Hz) glides continuously across the screen relative to `PA4` (~3–4 cycles/s), whereas Mode `6` (**GS Q31**) stays locked. Switch `PA4` to **Sine LUT (`w`)** and put the scope in **XY mode** to watch a stationary circle for Mode `6`/`9` vs a spinning/collapsing Lissajous figure for Mode `1`/`2`.
+- **1 kHz (`e`) Divergence**:
+  - Mode `2` (**RotMat Q15**) has $\det > 1$ at 1 kHz and grows to full-scale clipping within 2 seconds.
