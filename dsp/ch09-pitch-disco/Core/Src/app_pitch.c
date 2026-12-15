@@ -74,7 +74,7 @@ static uint8_t              g_active_linein = 0;
 static uint8_t              g_input_changed = 0;
 static uint32_t             g_line_on_cnt = 0;
 static uint32_t             g_line_off_cnt = 0;
-static uint8_t              g_volume = 75;
+static uint8_t              g_volume = 60;
 static uint32_t             g_last_cycles = 0;
 static float                g_last_peak = 0.0f;
 
