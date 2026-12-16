@@ -6,15 +6,28 @@ STM32 hardware labs for Digital Signal Processing (DSP) and related embedded exp
 
 ### DSP
 
-| Lab | Board | Description |
-| --- | --- | --- |
-| [`dsp/ch01-sinewave-nucleo`](dsp/ch01-sinewave-nucleo/) | NUCLEO-F767ZI | Chapter 1: 48 kHz DAC sine-wave generator comparing Direct Form & Gordon-Smith coupled-form oscillators (`float32` and fixed-point Q14) against `sinf()`, with Cortex-M7 DWT cycle benchmarking and UART control. |
-| [`dsp/ch02-convolution-disco`](dsp/ch02-convolution-disco/) | STM32F769I-DISCO | Chapter 2: Real-time 2.5 s tunnel convolution reverb at 22.05 kHz using 108-partition Uniformly Partitioned Overlap-Add (UPOLA) FFT convolution in SDRAM, onboard PDM microphones (DFSDM), and WM8994 headphone output. |
+| Lab | Board | Status | Description |
+| --- | --- | --- | --- |
+| [`dsp/ch01-sinewave-nucleo`](dsp/ch01-sinewave-nucleo/) | NUCLEO-F767ZI | Ready | Chapter 1: 48 kHz dual-DAC sine-wave generator comparing Direct Form & Gordon-Smith coupled-form oscillators (`float32` and Q14) against `sinf()`, with DWT cycle benchmarking and UART control. |
+| [`dsp/ch01-am-transmit-nucleo`](dsp/ch01-am-transmit-nucleo/) | NUCLEO-F767ZI | Ready | Chapter 1: 4.000 MS/s Medium-Wave AM melody transmitter synthesizing a 540–900 kHz RF carrier and baseband melody via coupled Gordon-Smith difference equations. |
+| [`dsp/ch01-bode-disco`](dsp/ch01-bode-disco/) | STM32F769I-DISCO | Ready | Chapter 1: 20 Hz – 20 kHz dual-channel analog Bode plotter using 48 kHz quadrature lock-in demodulation, displaying live magnitude & phase plots on the 800×480 LCD. |
+| [`dsp/ch02-convolution-disco`](dsp/ch02-convolution-disco/) | STM32F769I-DISCO | Ready | Chapter 2: Real-time 22.05 kHz partitioned convolution reverb (UPOLA FFT in SDRAM) with switchable OpenAir IRs (Innocent Railway Tunnel & York Central Hall), PDM mic / Line-In auto-switching, and WM8994 headphone output. |
+| [`dsp/ch03-fir-lowpass-disco`](dsp/ch03-fir-lowpass-disco/) | STM32F769I-DISCO | Ready | Chapter 3: Real-time 22.05 kHz telephone-band FIR audio lab comparing 128-tap Parks–McClellan 3.4 kHz low-pass and 300–3400 Hz band-pass filters against dry pass-through. |
+| [`dsp/ch03-fir-phase-nucleo`](dsp/ch03-fir-phase-nucleo/) | NUCLEO-F767ZI | Ready | Chapter 3: 48 kHz dual-DAC oscilloscope lab contrasting symmetric linear-phase FIR (`Remez-63`) against nonlinear-phase 4th-order Elliptic/Butterworth IIR and minimum-phase FIR on step and 3-harmonic passband waveforms. |
+| [`dsp/ch04-eq-disco`](dsp/ch04-eq-disco/) | STM32F769I-DISCO | Ready | Chapter 4: Real-time 48 kHz stereo 7-band IIR biquad equalizer (RBJ Audio EQ Cookbook + CMSIS-DSP DF2T) with an interactive 800×480 touchscreen UI and live composite magnitude plot. |
+| [`dsp/ch04-reverb-disco`](dsp/ch04-reverb-disco/) | STM32F769I-DISCO | Ready | Chapter 4: Real-time 22.05 kHz stereo Schroeder & damped IIR feedback reverb fitting entirely in internal SRAM (~45 KB) for direct comparison against Chapter 2's FIR convolution reverb. |
+| [`dsp/ch04-iir-notch-disco`](dsp/ch04-iir-notch-disco/) | STM32F769I-DISCO | Starter | Chapter 4: Low-latency 22.05 kHz audio pass-through starter with digital loop gain and soft limiter, pre-wired for cascaded IIR notch filters and howling suppression. |
+| [`dsp/ch05-dtmf-disco`](dsp/ch05-dtmf-disco/) | STM32F769I-DISCO | Ready | Chapter 5: Real-time 8 kHz DTMF decoder implementing 7+7-channel streaming Goertzel (`N = 205`, 50% overlap) with an 800×480 LCD keypad & energy-bar UI. |
+| [`dsp/ch06-fft-disco`](dsp/ch06-fft-disco/) | STM32F769I-DISCO | Ready | Chapter 6: Real-time 48 kHz windowed FFT spectrum analyzer (`N = 512..4096`, Rect/Hann/Hamming), parabolic peak interpolation tuner, THD estimator, dual dark/white-print LCD themes, and host WAV-to-PNG screenshot renderer. |
+| [`dsp/ch07-spectrogram-disco`](dsp/ch07-spectrogram-disco/) | STM32F769I-DISCO | Ready | Chapter 7: Real-time 22.05 kHz color STFT spectrogram waterfall (DMA2D scrolling, `N = 256..2048`, Linear/Log, dark/white-print themes), 512-pt WOLA spectral-subtraction denoiser, and host WAV-to-PNG renderer. |
+| [`dsp/ch08-sampling-disco`](dsp/ch08-sampling-disco/) | STM32F769I-DISCO | Starter | Chapter 8: Sampling, aliasing & quantization starter pre-wired with 48 kHz audio, SDRAM, 800×480 LCD + touch BSP, and CMSIS-DSP. |
+| [`dsp/ch09-pitch-disco`](dsp/ch09-pitch-disco/) | STM32F769I-DISCO | Starter | Chapter 9: 32 kHz real-time audio pass-through starter pre-wired for dual-read-pointer ring-buffer pitch shifting. |
 
 ## Repository Layout
 
 - `dsp/` — Per-chapter DSP labs (self-contained CubeMX + CMake projects)
-- `bsp/` — Shared ST BSP drivers (e.g., STM32F769I-Discovery Audio/SDRAM + WM8994 codec)
+- `dsp/common/` — Shared DISCO host-simulation & screenshot utilities (`fb_draw.h` portable 800×480 ARGB8888 primitives, `host_rfft.h`, `disco_fb.py`, and `dump_fb.py` live ST-LINK SWD framebuffer capture)
+- `bsp/` — Shared ST BSP drivers (STM32F769I-Discovery Audio/SDRAM/DSI LCD/FT6x06 Touch + WM8994 codec + `sFONT` bitmaps)
 - `third_party/CMSIS-DSP` — ARM CMSIS-DSP git submodule (built from source, zero precompiled `.a`/`.lib` binaries)
 
 ## Cloning & Building
@@ -32,5 +45,13 @@ cd dsp/ch02-convolution-disco
 cmake --preset Release
 cmake --build --preset Release
 ```
+
+## Pixel-Exact LCD Screenshots (DISCO Labs)
+
+- **Live board capture (all DISCO LCD labs)**: dump the 800×480 ARGB8888 LTDC framebuffer directly from SDRAM (`0xC0000000`) over ST-LINK SWD without a camera:
+  ```bash
+  python3 dsp/common/dump_fb.py screenshot.png
+  ```
+- **Offline host rendering (Ch6 & Ch7)**: feed any `.wav` / `.flac` audio file into the exact same C DSP & UI code on Linux/macOS to generate dark or white-background print-ready PNGs (see `dsp/ch06-fft-disco/README.md` and `dsp/ch07-spectrogram-disco/README.md`).
 
 See each lab's `README.md` for wiring, flashing, and testing instructions.

@@ -57,13 +57,13 @@ cmake --build --preset Release
 Using STM32CubeProgrammer CLI:
 
 ```bash
-STM32_Programmer_CLI -c port=SWD -w build/Release/disco-dsp.elf -v -rst
+STM32_Programmer_CLI -c port=SWD -w build/Release/disco-convolution.elf -v -rst
 ```
 
 Or using OpenOCD:
 
 ```bash
-openocd -f board/stm32f769i-disco.cfg -c "program build/Release/disco-dsp.elf verify reset exit"
+openocd -f board/stm32f769i-disco.cfg -c "program build/Release/disco-convolution.elf verify reset exit"
 ```
 
 ## How to Test
