@@ -1,9 +1,11 @@
 #include "app_fft.h"
 
-#include "arm_math.h"
+#include "fft_analyzer.h"
+#include "fft_ui.h"
 #include "main.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
 #include <math.h>
@@ -33,7 +35,7 @@ typedef enum {
     INPUT_SEL_COUNT
 } input_sel_t;
 
-static const char *k_input_sel_names[INPUT_SEL_COUNT] = {
+static const char *const k_input_sel_names[INPUT_SEL_COUNT] = {
     "Auto (Line-In > Mic)",
     "PDM Mic",
     "Line-In (3.5 mm)"
@@ -56,6 +58,7 @@ static DMA_HandleTypeDef g_hdma_sai_rx;
 /* Working buffers in internal SRAM */
 static float g_in_buf[BLOCK_SIZE];
 static float g_line_buf[BLOCK_SIZE];
+static fft_analyzer_t g_fft;
 
 /* 1-pole DC blocker states for PDM mic and Line-In */
 static float g_dc_x1 = 0.0f;
@@ -68,13 +71,15 @@ static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_monitor_on = 1;
+static uint8_t              g_log_scale = 0;
+static uint8_t              g_frozen = 0;
+static uint8_t              g_frame_ready = 0;
 static input_sel_t          g_input_sel = INPUT_AUTO;
 static uint8_t              g_active_linein = 0;
 static uint8_t              g_input_changed = 0;
 static uint32_t             g_line_on_cnt = 0;
 static uint32_t             g_line_off_cnt = 0;
-static uint8_t              g_volume = 75;
-static uint32_t             g_last_cycles = 0;
+static uint8_t              g_volume = 60;
 static float                g_last_peak = 0.0f;
 
 /* ---------- UART printf hook (USART1 -> ST-LINK Virtual COM) ---------- */
@@ -102,11 +107,6 @@ static void dwt_init(void)
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
-static inline uint32_t dwt_cycles(void)
-{
-    return DWT->CYCCNT;
-}
-
 /* ---------- BSP Audio IN DMA callbacks ---------- */
 
 void BSP_AUDIO_IN_HalfTransfer_CallBack(void)
@@ -125,15 +125,8 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
     g_rec_state = BUF_FULL;
 }
 
-void BSP_AUDIO_IN_Error_CallBack(void)
-{
-    BSP_LED_On(LED_RED);
-}
-
-void BSP_AUDIO_OUT_Error_CallBack(void)
-{
-    BSP_LED_On(LED_RED);
-}
+void BSP_AUDIO_IN_Error_CallBack(void)  { BSP_LED_On(LED_RED); }
+void BSP_AUDIO_OUT_Error_CallBack(void) { BSP_LED_On(LED_RED); }
 
 /* ---------- SAI1_Block_B (WM8994 Line-In) Slave Synchronous RX ---------- */
 
@@ -169,9 +162,6 @@ static void linein_sai_init(void)
     __HAL_LINKDMA(&haudio_in_sai, hdmarx, g_hdma_sai_rx);
     HAL_DMA_DeInit(&g_hdma_sai_rx);
     HAL_DMA_Init(&g_hdma_sai_rx);
-
-    /* Keep DMA2_Stream4 IRQ disabled: circular DMA fills g_linein_buf silently
-     * in lockstep with SAI1_Block_A; we select the inactive half via NDTR. */
     HAL_NVIC_DisableIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
 
     haudio_in_sai.Instance                    = AUDIO_IN_SAIx;
@@ -207,21 +197,19 @@ static void linein_sai_init(void)
     __HAL_SAI_ENABLE(&haudio_in_sai);
 }
 
-/* ---------- Audio processing block ---------- */
+/* ---------- Audio block processing ---------- */
 
 static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
 {
-    uint32_t t0 = dwt_cycles();
     float mic_peak = 0.0f;
     float line_peak = 0.0f;
 
-    /* Read the inactive half of the circular SAI1_Block_B Line-In DMA buffer */
     const uint16_t *line_stereo =
         (__HAL_DMA_GET_COUNTER(&g_hdma_sai_rx) > HALF_STEREO_LEN)
             ? &g_linein_buf[HALF_STEREO_LEN]
             : &g_linein_buf[0];
 
-    /* 1a. Line-In stereo -> mono float + 1-pole DC blocker & signal-present detect */
+    /* 1a. Line-In stereo -> mono float + 1-pole DC blocker & signal detect */
     for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
         int32_t l = (int16_t)line_stereo[2U * i];
         int32_t r = (int16_t)line_stereo[2U * i + 1U];
@@ -254,9 +242,9 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
         g_input_changed = 1;
     }
 
-    /* 1b. Select Line-In or Stereo PDM mic -> mono float + 1-pole DC blocker */
+    /* 1b. Select Line-In or Stereo PDM mic */
     if (g_active_linein) {
-        memcpy(g_in_buf, g_line_buf, BLOCK_SIZE * sizeof(float));
+        memcpy(g_in_buf, g_line_buf, sizeof(g_in_buf));
         g_last_peak = line_peak;
     } else {
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
@@ -273,10 +261,13 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
         g_last_peak = mic_peak;
     }
 
-    /* TODO: Window g_in_buf (Rect/Hann/Hamming), compute 512/1024/2048/4096-pt arm_rfft_fast_f32,
-     * extract parabolic-interpolated peak frequency (Chapter 6.9), and render on STM32F769I-DISCO LCD */
+    /* 2. Push into sliding 4096-sample FFT ring buffer */
+    if (!g_frozen) {
+        fft_analyzer_push_block(&g_fft, g_in_buf, BLOCK_SIZE);
+        g_frame_ready = 1U;
+    }
 
-    /* 2. Optional headphone monitor pass-through */
+    /* 3. Optional headphone monitor pass-through */
     if (g_monitor_on) {
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
             int32_t s = __SSAT((int32_t)(g_in_buf[i] * 32767.0f), 16);
@@ -287,49 +278,82 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
     } else {
         memset(out_stereo, 0, HALF_STEREO_LEN * sizeof(uint16_t));
     }
-
-    g_last_cycles = dwt_cycles() - t0;
 }
 
-/* ---------- Console helpers ---------- */
+/* ---------- Console helpers & benchmark ---------- */
 
 static void print_status(void)
 {
-    /* Budget per 512-sample block at 48000 Hz @ 216 MHz = 2,304,000 cycles (10.67 ms) */
-    const uint32_t budget = 2304000UL;
-    uint32_t pct_x100 = (uint32_t)(((uint64_t)g_last_cycles * 10000ULL) / budget);
-    uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    printf("[FFT] mon=%u in=%s v=%u cyc=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
-           (unsigned)g_monitor_on,
+    printf("[FFT] N=%lu win=%s %s in=%s mon=%s f0=%.1fHz (%s %+ldc) pk=%.1fdB cyc=%lu ovr=%lu\n",
+           (unsigned long)g_fft.fft_size,
+           k_fft_win_names[g_fft.win_type],
+           g_log_scale ? "LOG" : "LIN",
            g_active_linein ? "LINE" : "MIC",
-           (unsigned)g_volume,
-           (unsigned long)g_last_cycles,
-           (unsigned long)(pct_x100 / 100U),
-           (unsigned long)(pct_x100 % 100U),
-           (unsigned long)peak_pct,
+           g_monitor_on ? "ON" : "OFF",
+           (double)g_fft.res.peak_freq_hz,
+           g_fft.res.note_name,
+           (long)g_fft.res.cents,
+           (double)g_fft.res.peak_db,
+           (unsigned long)g_fft.res.fft_cycles,
            (unsigned long)g_overruns);
 }
 
-static void toggle_monitor(void)
+static void run_rfft_benchmark(void)
 {
-    g_monitor_on = !g_monitor_on;
-    if (g_monitor_on) {
-        BSP_LED_On(LED_GREEN);
-    } else {
-        BSP_LED_Off(LED_GREEN);
+    printf("\n=== Chapter 6 CMSIS-DSP arm_rfft_fast_f32 Benchmark (@ 216 MHz) ===\n");
+    for (uint32_t i = 0; i < FFT_SIZE_COUNT; i++) {
+        uint32_t n = k_fft_sizes[i];
+        uint32_t cyc = fft_analyzer_bench_rfft(n);
+        float us = (float)cyc / 216.0f;
+        float df = (float)AUDIO_FS / (float)n;
+        printf("  N=%4lu (df=%5.1f Hz) : %6lu cyc (%6.1f us)\n",
+               (unsigned long)n, (double)df, (unsigned long)cyc, (double)us);
     }
-    printf("[MON] headphone monitor %s\n", g_monitor_on ? "ON" : "MUTED");
+    printf("===================================================================\n\n");
 }
 
 static void print_help(void)
 {
-    printf("Controls (USART1 115200 8N1 or blue USER button):\n");
-    printf("  m   : Toggle headphone monitor pass-through (current: %s)\n",
-           g_monitor_on ? "ON" : "MUTED");
-    printf("  i   : Cycle input source (Auto / Mic / Line-In)\n");
-    printf("  +/- : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
-    printf("  p   : Print CPU load & input peak\n");
-    printf("  h   : Show this help\n\n");
+    printf("Controls (USART1 115200 8N1, touchscreen, or blue USER button):\n");
+    printf("  n   : cycle FFT size (512 / 1024 / 2048 / 4096)\n");
+    printf("  w   : cycle window (RECT / HANN / HAMM)\n");
+    printf("  x   : toggle frequency axis (Linear 0-12kHz / Log 20Hz-20kHz)\n");
+    printf("  k   : toggle peak hold envelope (and clear)\n");
+    printf("  f   : freeze / resume spectrum display\n");
+    printf("  r   : run DWT cycle benchmark for N=512..4096\n");
+    printf("  m   : toggle headphone monitor (also blue USER button)\n");
+    printf("  i   : cycle input source (Auto / Mic / Line-In)\n");
+    printf("  +/- : headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
+    printf("  p   : print current FFT status\n");
+    printf("  h   : show this help\n\n");
+}
+
+static void handle_ui_event(fft_ui_evt_t evt)
+{
+    if (evt == FFT_UI_EVT_CYCLE_SIZE) {
+        fft_size_idx_t next = (fft_size_idx_t)((g_fft.size_idx + 1U) % FFT_SIZE_COUNT);
+        fft_analyzer_configure(&g_fft, next, g_fft.win_type);
+        print_status();
+    } else if (evt == FFT_UI_EVT_CYCLE_WIN) {
+        fft_win_t next = (fft_win_t)((g_fft.win_type + 1U) % FFT_WIN_COUNT);
+        fft_analyzer_configure(&g_fft, g_fft.size_idx, next);
+        print_status();
+    } else if (evt == FFT_UI_EVT_TOGGLE_SCALE) {
+        g_log_scale = !g_log_scale;
+        print_status();
+    } else if (evt == FFT_UI_EVT_TOGGLE_PEAK_HOLD) {
+        g_fft.peak_hold_en = !g_fft.peak_hold_en;
+        fft_analyzer_clear_peak_hold(&g_fft);
+        print_status();
+    } else if (evt == FFT_UI_EVT_TOGGLE_FREEZE) {
+        g_frozen = !g_frozen;
+        print_status();
+    } else if (evt == FFT_UI_EVT_CYCLE_INPUT) {
+        g_input_sel = (input_sel_t)((g_input_sel + 1U) % INPUT_SEL_COUNT);
+        g_line_on_cnt = 0;
+        g_line_off_cnt = 0;
+        printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
+    }
 }
 
 /* ---------- Public entry points ---------- */
@@ -341,16 +365,34 @@ void app_fft_init(void)
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
-    printf("\n\n=== STM32F769I-DISCO Chapter 6 FFT Spectrum Analyzer Starter (48 kHz Skeleton) ===\n");
-    printf("fs=48000 Hz, B=%u (10.67 ms)\n", (unsigned)BLOCK_SIZE);
-    printf("PLEASE WEAR HEADPHONES (3.5 mm jack) or press 'm' to mute monitor!\n");
+    printf("\n\n=== STM32F769I-DISCO Chapter 6: Real-Time FFT Spectrum Analyzer ===\n");
+    printf("fs=48000 Hz, B=%u (10.67 ms), N=512..4096, Rect/Hann/Hamming + Ch6.9 Peak Fit\n",
+           (unsigned)BLOCK_SIZE);
+
+    if (BSP_SDRAM_Init() != SDRAM_OK) {
+        printf("ERROR: BSP_SDRAM_Init failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+
+    run_rfft_benchmark();
+    fft_analyzer_init(&g_fft, (float)AUDIO_FS);
+
+    fft_ui_state_t st = {
+        .active_linein = g_active_linein,
+        .monitor_on = g_monitor_on,
+        .log_scale = g_log_scale,
+        .peak_hold_en = g_fft.peak_hold_en,
+        .frozen = g_frozen
+    };
+    if (!fft_ui_init(&g_fft, &st)) {
+        printf("WARNING: LCD init failed, continuing with UART-only control.\n");
+    }
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
     memset(g_play_buf, 0, sizeof(g_play_buf));
 
-    /* Initialize WM8994 (Headphone OUT + Line-In IN1) and SAI1_Block_A Master TX
-     * BEFORE starting recording so init delays and PLLI2S setup cannot disturb DMA phase. */
     if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE | INPUT_DEVICE_INPUT_LINE_1,
                            g_volume, AUDIO_FS) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_OUT_Init failed!\n");
@@ -359,7 +401,6 @@ void app_fft_init(void)
     }
     BSP_AUDIO_OUT_SetAudioFrameSlot(CODEC_AUDIOFRAME_SLOT_02);
 
-    /* Start SAI1_Block_B Slave RX synchronous to SAI1_Block_A for 3.5 mm Line-In */
     linein_sai_init();
     if (HAL_SAI_Receive_DMA(&haudio_in_sai, (uint8_t *)g_linein_buf, FULL_STEREO_LEN) != HAL_OK) {
         printf("ERROR: Line-In SAI RX DMA failed!\n");
@@ -367,7 +408,6 @@ void app_fft_init(void)
         Error_Handler();
     }
 
-    /* Initialize DFSDM1 for onboard stereo PDM microphones */
     if (BSP_AUDIO_IN_Init(AUDIO_FS, DEFAULT_AUDIO_IN_BIT_RESOLUTION, AUDIO_CHANNELS) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_IN_Init failed!\n");
         BSP_LED_On(LED_RED);
@@ -375,9 +415,7 @@ void app_fft_init(void)
     }
     BSP_AUDIO_IN_AllocScratch(g_scratch, SCRATCH_BUFF_SIZE);
 
-    if (g_monitor_on) {
-        BSP_LED_On(LED_GREEN);
-    }
+    BSP_LED_On(LED_GREEN);
     print_help();
 
     g_overruns = 0;
@@ -393,7 +431,7 @@ void app_fft_loop(void)
 {
     static uint8_t  prev_btn = 0;
     static uint32_t last_btn_tick = 0;
-    static uint32_t last_stat_tick = 0;
+    static uint32_t last_ui_tick = 0;
 
     buf_state_t state = g_rec_state;
     if (state != BUF_NONE) {
@@ -412,36 +450,65 @@ void app_fft_loop(void)
 
     uint32_t now = HAL_GetTick();
 
-    /* Non-blocking blue USER button debounce */
+    /* Non-blocking blue USER button toggles headphone monitor */
     uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
     if (btn && !prev_btn && (now - last_btn_tick >= 150U)) {
         last_btn_tick = now;
-        toggle_monitor();
+        g_monitor_on = !g_monitor_on;
+        if (g_monitor_on) BSP_LED_On(LED_GREEN); else BSP_LED_Off(LED_GREEN);
+        print_status();
     }
     prev_btn = btn;
 
-    /* Periodic status print every 3 seconds (or immediately on auto input switch) */
+    /* Refresh FFT + LCD UI at ~15-20 Hz so audio DMA never overruns */
+    if (now - last_ui_tick >= 55U) {
+        last_ui_tick = now;
+        fft_ui_evt_t evt = fft_ui_poll_touch(now);
+        if (evt != FFT_UI_EVT_NONE) {
+            handle_ui_event(evt);
+        }
+        if (g_frame_ready && !g_frozen) {
+            g_frame_ready = 0;
+            fft_analyzer_compute(&g_fft);
+        }
+        fft_ui_state_t st = {
+            .active_linein = g_active_linein,
+            .monitor_on = g_monitor_on,
+            .log_scale = g_log_scale,
+            .peak_hold_en = g_fft.peak_hold_en,
+            .frozen = g_frozen
+        };
+        fft_ui_update(&g_fft, &st);
+    }
+
     if (g_input_changed) {
         g_input_changed = 0;
         printf("[INPUT] active=%s (%s)\n",
                g_active_linein ? "Line-In" : "PDM Mic",
                k_input_sel_names[g_input_sel]);
     }
-    if (now - last_stat_tick >= 3000U) {
-        last_stat_tick = now;
-        print_status();
-    }
 
     /* Non-blocking single-char serial command poll */
     uint8_t ch = 0;
     if (HAL_UART_Receive(&huart1, &ch, 1, 0) == HAL_OK) {
-        if (ch == 'm' || ch == 'M') {
-            toggle_monitor();
+        if (ch == 'n' || ch == 'N') {
+            handle_ui_event(FFT_UI_EVT_CYCLE_SIZE);
+        } else if (ch == 'w' || ch == 'W') {
+            handle_ui_event(FFT_UI_EVT_CYCLE_WIN);
+        } else if (ch == 'x' || ch == 'X') {
+            handle_ui_event(FFT_UI_EVT_TOGGLE_SCALE);
+        } else if (ch == 'k' || ch == 'K') {
+            handle_ui_event(FFT_UI_EVT_TOGGLE_PEAK_HOLD);
+        } else if (ch == 'f' || ch == 'F') {
+            handle_ui_event(FFT_UI_EVT_TOGGLE_FREEZE);
+        } else if (ch == 'r' || ch == 'R') {
+            run_rfft_benchmark();
+        } else if (ch == 'm' || ch == 'M') {
+            g_monitor_on = !g_monitor_on;
+            if (g_monitor_on) BSP_LED_On(LED_GREEN); else BSP_LED_Off(LED_GREEN);
+            print_status();
         } else if (ch == 'i' || ch == 'I') {
-            g_input_sel = (input_sel_t)((g_input_sel + 1) % INPUT_SEL_COUNT);
-            g_line_on_cnt = 0;
-            g_line_off_cnt = 0;
-            printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
+            handle_ui_event(FFT_UI_EVT_CYCLE_INPUT);
         } else if (ch == '+' || ch == '=') {
             if (g_volume <= 90) g_volume += 5;
             if (g_audio_out_started) BSP_AUDIO_OUT_SetVolume(g_volume);
