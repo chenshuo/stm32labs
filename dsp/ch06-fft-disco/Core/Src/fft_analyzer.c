@@ -16,6 +16,10 @@ const char *const k_fft_win_names[FFT_WIN_COUNT] = {
     "RECT", "HANN", "HAMM"
 };
 
+const char *const k_fft_peak_mode_names[FFT_PEAK_MODE_COUNT] = {
+    "DECAY", "HOLD", "OFF"
+};
+
 static const char *const k_note_names[12] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 };
@@ -69,7 +73,7 @@ void fft_analyzer_init(fft_analyzer_t *an, float sample_rate_hz)
 {
     memset(an, 0, sizeof(*an));
     an->fs = sample_rate_hz;
-    an->peak_hold_en = 1U;
+    an->peak_mode = FFT_PEAK_DECAY;
     for (uint32_t i = 0; i < FFT_MAX_BINS; i++) {
         an->mag_db[i] = FFT_MIN_DB;
         an->peak_db[i] = FFT_MIN_DB;
@@ -163,8 +167,15 @@ void fft_analyzer_compute(fft_analyzer_t *an)
         }
     }
 
-    /* Update peak hold envelope */
-    if (an->peak_hold_en) {
+    /* Update peak hold envelope (called at ~18 Hz UI refresh -> ~1.0 dB/frame = ~18 dB/s) */
+    if (an->peak_mode == FFT_PEAK_DECAY) {
+        const float decay_db = 1.0f;
+        for (uint32_t k = 0; k <= n_bins; k++) {
+            float decayed = an->peak_db[k] - decay_db;
+            if (decayed < FFT_MIN_DB) decayed = FFT_MIN_DB;
+            an->peak_db[k] = (an->mag_db[k] > decayed) ? an->mag_db[k] : decayed;
+        }
+    } else if (an->peak_mode == FFT_PEAK_HOLD) {
         for (uint32_t k = 0; k <= n_bins; k++) {
             if (an->mag_db[k] > an->peak_db[k]) {
                 an->peak_db[k] = an->mag_db[k];

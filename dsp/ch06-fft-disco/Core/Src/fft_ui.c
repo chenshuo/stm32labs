@@ -55,9 +55,9 @@ static struct {
     uint32_t last_touch_ms;
     uint8_t  prev_linein;
     uint8_t  prev_frozen;
-    uint8_t  prev_log;
-    uint8_t  prev_pkhold;
-    uint32_t prev_fft_size;
+    uint8_t         prev_log;
+    fft_peak_mode_t prev_pkmode;
+    uint32_t        prev_fft_size;
     fft_win_t prev_win;
 } g_ui;
 
@@ -268,9 +268,10 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
 
         float col_db = FFT_MIN_DB;
         float col_pk = FFT_MIN_DB;
+        const uint8_t show_pk = (st->peak_mode != FFT_PEAK_OFF);
         for (int32_t k = k0; k <= k1; k++) {
             if (an->mag_db[k] > col_db) col_db = an->mag_db[k];
-            if (st->peak_hold_en && an->peak_db[k] > col_pk) col_pk = an->peak_db[k];
+            if (show_pk && an->peak_db[k] > col_pk) col_pk = an->peak_db[k];
         }
 
         uint16_t x = (uint16_t)(PLOT_X0 + 1U + dx);
@@ -283,7 +284,7 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
         }
 
         /* Peak hold envelope */
-        if (st->peak_hold_en) {
+        if (show_pk) {
             uint16_t py = db_to_y(col_pk);
             if (dx > 0U) {
                 BSP_LCD_SetTextColor(COL_AMBER);
@@ -328,7 +329,7 @@ static void draw_buttons(const fft_analyzer_t *an, const fft_ui_state_t *st)
     snprintf(labels[0], sizeof(labels[0]), "N:%lu", (unsigned long)an->fft_size);
     snprintf(labels[1], sizeof(labels[1]), "WIN:%s", k_fft_win_names[an->win_type]);
     snprintf(labels[2], sizeof(labels[2]), "%s", st->log_scale ? "LOG 20k" : "LIN 12k");
-    snprintf(labels[3], sizeof(labels[3]), "%s", st->peak_hold_en ? "PK:ON" : "PK:OFF");
+    snprintf(labels[3], sizeof(labels[3]), "PK:%s", k_fft_peak_mode_names[st->peak_mode]);
     snprintf(labels[4], sizeof(labels[4]), "%s", st->frozen ? "RESUME" : "FREEZE");
     snprintf(labels[5], sizeof(labels[5]), "INPUT");
 
@@ -336,7 +337,7 @@ static void draw_buttons(const fft_analyzer_t *an, const fft_ui_state_t *st)
     for (uint32_t i = 0; i < BTN_COUNT; i++) {
         uint16_t bx = (uint16_t)(BTN_X0 + i * (BTN_W + BTN_GAP));
         uint32_t bg = COL_BTN_BG;
-        if (i == 3U && st->peak_hold_en) bg = COL_BTN_ACT;
+        if (i == 3U && st->peak_mode != FFT_PEAK_OFF) bg = COL_BTN_ACT;
         if (i == 4U && st->frozen) bg = COL_PILL_OFF;
 
         BSP_LCD_SetTextColor(bg);
@@ -384,7 +385,7 @@ void fft_ui_redraw_all(const fft_analyzer_t *an, const fft_ui_state_t *st)
     g_ui.prev_linein = st->active_linein;
     g_ui.prev_frozen = st->frozen;
     g_ui.prev_log = st->log_scale;
-    g_ui.prev_pkhold = st->peak_hold_en;
+    g_ui.prev_pkmode = st->peak_mode;
     g_ui.prev_fft_size = an->fft_size;
     g_ui.prev_win = an->win_type;
 }
@@ -398,7 +399,7 @@ void fft_ui_update(const fft_analyzer_t *an, const fft_ui_state_t *st)
                         (an->fft_size != g_ui.prev_fft_size);
     uint8_t btn_dirty = top_dirty ||
                         (st->log_scale != g_ui.prev_log) ||
-                        (st->peak_hold_en != g_ui.prev_pkhold) ||
+                        (st->peak_mode != g_ui.prev_pkmode) ||
                         (an->win_type != g_ui.prev_win);
 
     if (top_dirty) {
@@ -419,7 +420,7 @@ void fft_ui_update(const fft_analyzer_t *an, const fft_ui_state_t *st)
     g_ui.prev_linein = st->active_linein;
     g_ui.prev_frozen = st->frozen;
     g_ui.prev_log = st->log_scale;
-    g_ui.prev_pkhold = st->peak_hold_en;
+    g_ui.prev_pkmode = st->peak_mode;
     g_ui.prev_fft_size = an->fft_size;
     g_ui.prev_win = an->win_type;
 }

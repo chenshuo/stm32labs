@@ -35,12 +35,19 @@ typedef struct {
     uint32_t fft_cycles;        /* Cortex-M7 DWT cycles for window + arm_rfft_fast_f32 */
 } fft_result_t;
 
+typedef enum {
+    FFT_PEAK_DECAY = 0,     /* Auto-decaying peak envelope (~18 dB/s) */
+    FFT_PEAK_HOLD,          /* Infinite max hold */
+    FFT_PEAK_OFF,           /* Disabled */
+    FFT_PEAK_MODE_COUNT
+} fft_peak_mode_t;
+
 typedef struct {
     float           fs;
     fft_size_idx_t  size_idx;
     uint32_t        fft_size;
     fft_win_t       win_type;
-    uint8_t         peak_hold_en;
+    fft_peak_mode_t peak_mode;
     float           coherent_gain;
 
     float           ring[FFT_MAX_SIZE];
@@ -58,6 +65,7 @@ typedef struct {
 
 extern const uint32_t    k_fft_sizes[FFT_SIZE_COUNT];
 extern const char *const k_fft_win_names[FFT_WIN_COUNT];
+extern const char *const k_fft_peak_mode_names[FFT_PEAK_MODE_COUNT];
 
 void     fft_analyzer_init(fft_analyzer_t *an, float sample_rate_hz);
 void     fft_analyzer_configure(fft_analyzer_t *an, fft_size_idx_t size_idx, fft_win_t win);

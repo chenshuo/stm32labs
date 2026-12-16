@@ -15,11 +15,11 @@ typedef enum {
 } fft_ui_evt_t;
 
 typedef struct {
-    uint8_t active_linein;
-    uint8_t monitor_on;
-    uint8_t log_scale;
-    uint8_t peak_hold_en;
-    uint8_t frozen;
+    uint8_t         active_linein;
+    uint8_t         monitor_on;
+    uint8_t         log_scale;
+    fft_peak_mode_t peak_mode;
+    uint8_t         frozen;
 } fft_ui_state_t;
 
 uint8_t      fft_ui_init(const fft_analyzer_t *an, const fft_ui_state_t *st);

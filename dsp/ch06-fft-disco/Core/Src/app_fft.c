@@ -318,7 +318,7 @@ static void print_help(void)
     printf("  n   : cycle FFT size (512 / 1024 / 2048 / 4096)\n");
     printf("  w   : cycle window (RECT / HANN / HAMM)\n");
     printf("  x   : toggle frequency axis (Linear 0-12kHz / Log 20Hz-20kHz)\n");
-    printf("  k   : toggle peak hold envelope (and clear)\n");
+    printf("  k   : cycle peak envelope (DECAY ~18dB/s / HOLD / OFF)\n");
     printf("  f   : freeze / resume spectrum display\n");
     printf("  r   : run DWT cycle benchmark for N=512..4096\n");
     printf("  m   : toggle headphone monitor (also blue USER button)\n");
@@ -342,8 +342,9 @@ static void handle_ui_event(fft_ui_evt_t evt)
         g_log_scale = !g_log_scale;
         print_status();
     } else if (evt == FFT_UI_EVT_TOGGLE_PEAK_HOLD) {
-        g_fft.peak_hold_en = !g_fft.peak_hold_en;
+        g_fft.peak_mode = (fft_peak_mode_t)((g_fft.peak_mode + 1U) % FFT_PEAK_MODE_COUNT);
         fft_analyzer_clear_peak_hold(&g_fft);
+        printf("[PEAK] mode=%s\n", k_fft_peak_mode_names[g_fft.peak_mode]);
         print_status();
     } else if (evt == FFT_UI_EVT_TOGGLE_FREEZE) {
         g_frozen = !g_frozen;
@@ -382,7 +383,7 @@ void app_fft_init(void)
         .active_linein = g_active_linein,
         .monitor_on = g_monitor_on,
         .log_scale = g_log_scale,
-        .peak_hold_en = g_fft.peak_hold_en,
+        .peak_mode = g_fft.peak_mode,
         .frozen = g_frozen
     };
     if (!fft_ui_init(&g_fft, &st)) {
@@ -475,7 +476,7 @@ void app_fft_loop(void)
             .active_linein = g_active_linein,
             .monitor_on = g_monitor_on,
             .log_scale = g_log_scale,
-            .peak_hold_en = g_fft.peak_hold_en,
+            .peak_mode = g_fft.peak_mode,
             .frozen = g_frozen
         };
         fft_ui_update(&g_fft, &st);

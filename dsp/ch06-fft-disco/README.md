@@ -36,7 +36,7 @@ Touch the bottom bar buttons (`N`, `WIN`, `LIN/LOG`, `PK:ON/OFF`, `FREEZE`, `INP
 | `n` | Cycle FFT size (`512` → `1024` → `2048` → `4096`) |
 | `w` | Cycle window (`RECT` → `HANN` → `HAMM`) |
 | `x` | Toggle frequency axis (`Linear 0–12 kHz` / `Log 20 Hz–20 kHz`) |
-| `k` | Toggle Peak Hold envelope (and clear) |
+| `k` | Cycle Peak envelope (`DECAY` ~18 dB/s → `HOLD` → `OFF`, clears peak) |
 | `f` | Freeze / resume display |
 | `r` | Run Cortex-M7 DWT benchmark for `N = 512, 1024, 2048, 4096` |
 | `m` | Toggle headphone monitor (also blue `USER` button) |
