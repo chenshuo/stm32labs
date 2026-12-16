@@ -1,22 +1,46 @@
-# Chapter 3: Linear-Phase FIR vs. Nonlinear-Phase IIR on NUCLEO-F767ZI (Starter)
+# Chapter 3: Linear-Phase FIR vs. Nonlinear-Phase IIR on NUCLEO-F767ZI
 
-Starter project for the Chapter 3 dual-DAC oscilloscope lab comparing **symmetric linear-phase FIR** (and Gibbs ringing across Rectangular / Hann / Remez windows) against **nonlinear-phase IIR** step/square-wave responses on a DC-coupled dual-channel DAC.
+## Overview
+
+This dual-DAC oscilloscope lab (`dsp/ch03-fir-phase-nucleo`) runs on **NUCLEO-F767ZI** at **`fs = 48,000 Hz`** (`fc = 2.4 kHz`) to visualize the core concepts of Chapter 3 directly on a 2-channel oscilloscope without audio codec AC-coupling or interpolation filter artifacts:
+
+- **Linear Phase vs. Nonlinear Phase** (Section 3.3): symmetric pre/post-ringing of linear-phase FIR (`Remez-63`) vs. asymmetric post-ringing of 4th-order Elliptic/Butterworth IIR and matched-magnitude Minimum-Phase FIR (`MinPhase-64`).
+- **Passband Phase Distortion** (Experiment 3.3.1): a 3-harmonic waveform (`400 + 1200 + 2000 Hz`) whose components all lie strictly inside the flat `2.4 kHz` passband—linear-phase FIR preserves the exact waveform shape, while Elliptic IIR visibly tilts and skews it purely through phase dispersion.
+- **Gibbs Phenomenon** (Section 3.4): `Rect-31` (`8.7%`), `Rect-71` (`9.1%`), and `Rect-127` (`9.8%`) prove that increasing rectangular-window taps makes ringing faster but never eliminates the ~9% Gibbs overshoot, compared side-by-side against `Hann-63` (`6.6%`) and `Bessel-4` (`1.1%`).
+- **Direct Impulse Response $h[n]$**: 100 Hz impulse mode reveals symmetric FIR $h[n]$ vs. causal decaying IIR $h[n]$.
 
 ## Hardware
 
 - **Board**: **NUCLEO-F767ZI** (STM32F767ZIT6, Cortex-M7 @ 216 MHz)
-- **Dual Simultaneous 12-bit DAC** (`TIM6` @ `48 kHz`, circular DMA to `DAC->DHR12RD`):
-  - **PA4** (`DAC_OUT1`, ST Zio `D24` / `CN7` pin 17): CH1 — Linear-phase FIR
-  - **PA5** (`DAC_OUT2`, ST Zio `D13` / `CN7` pin 10): CH2 — Nonlinear-phase IIR
+- **Dual Simultaneous DC-Coupled 12-bit DAC** (`TIM6` @ `48 kHz`, circular DMA to `DAC->DHR12RD`):
+  - **PA4** (`DAC_OUT1`, ST Zio `D24` / `CN7` pin 17, or Morpho `CN11` pin 32): **CH1** — Linear-phase FIR
+  - **PA5** (`DAC_OUT2`, ST Zio `D13` / `CN7` pin 10, or Morpho `CN11` pin 11): **CH2** — Comparison filter (IIR / Min-Phase FIR / Hann FIR / Delay-Aligned Raw Input)
+  - *Note*: `PA4` and `PA5` are 3.3 V-only analog pins (not 5 V tolerant).
 - **Serial Console**: **USART3** via ST-LINK Virtual COM Port (`115200 8N1`)
 
-## Status
-
-Starter scaffold ready (currently outputs a synchronized 200 Hz square wave on both `PA4` and `PA5`). Next: add `arm_fir_f32` (31/63/127-tap Rect/Hann/Remez) on CH1 and matched `arm_biquad_cascade_df2T_f32` (Butterworth/Elliptic) on CH2.
-
-## Build
+## Build & Flash
 
 ```bash
 cmake --preset Release
 cmake --build --preset Release
+STM32_Programmer_CLI -c port=SWD -w build/Release/ch03-fir-phase-nucleo.elf -v -rst
 ```
+
+To regenerate filter coefficients (`Core/Inc/phase_filters.h`):
+
+```bash
+python3 tools/gen_phase_filters.py
+```
+
+## Controls (`USART3` 115200 8N1 or Blue `USER` Button)
+
+Press the blue **USER** button (or `D` over UART) to step through 7 curated oscilloscope comparison demos, or mix and match freely:
+
+| Key | Action |
+| --- | --- |
+| `USER` / `D` | Cycle 7 curated demo pairs (Square, 3-Harmonic, Min-Phase, Gibbs, Impulse, Bessel) |
+| `1` – `6` | CH1 (`PA4`) Linear-phase FIR: `1`: Rect-31, `2`: Rect-71, `3`: Rect-127, `4`: Hann-63, `5`: Remez-63, `6`: Remez-127 |
+| `a` – `f` | CH2 (`PA5`) Reference: `a`: Elliptic-4, `b`: Butterworth-4, `c`: Bessel-4, `d`: MinPhase-64, `e`: Hann-63, `f`: Delay-Aligned Raw Input |
+| `w` | Cycle test waveform (`100 Hz Square` → `200 Hz Square` → `100 Hz Impulse` → `400 Hz 3-Harmonic`) |
+| `r` | Re-run Cortex-M7 DWT cycle benchmark (`FIR 31/63/127` vs `IIR 4th-order`) |
+| `p` / `h` | Print current configuration & cycles / show help |
