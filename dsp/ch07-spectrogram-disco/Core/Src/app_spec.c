@@ -1,9 +1,11 @@
 #include "app_spec.h"
 
-#include "arm_math.h"
 #include "main.h"
+#include "spec_engine.h"
+#include "spec_ui.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_lcd.h"
 #include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
@@ -11,10 +13,10 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 22.05 kHz / 24 kHz audio pass-through starter for Chapter 7 STFT waterfall & spectral subtraction */
+/* 22.05 kHz (0..11.025 kHz), 256-sample hop (11.61 ms); waterfall pushes 1 col / 2 hops (~43 fps, 8.0 s span) */
 #define AUDIO_FS                BSP_AUDIO_FREQUENCY_22K
 #define AUDIO_CHANNELS          2U
-#define BLOCK_SIZE              256U            /* 11.61 ms hop (50% overlap for N=512 STFT) */
+#define BLOCK_SIZE              SPEC_HOP_SIZE
 #define HALF_STEREO_LEN         (BLOCK_SIZE * AUDIO_CHANNELS)
 #define FULL_STEREO_LEN         (HALF_STEREO_LEN * 2U)
 #define SCRATCH_BUFF_SIZE       512U
@@ -32,6 +34,12 @@ typedef enum {
     INPUT_SEL_COUNT
 } input_sel_t;
 
+static const char *const k_input_sel_names[INPUT_SEL_COUNT] = {
+    "Auto (Line-In > Mic)",
+    "PDM Mic",
+    "Line-In (3.5 mm)"
+};
+
 #define LINEIN_DETECT_THRESH    0.015f
 #define LINEIN_ON_BLOCKS        8U
 #define LINEIN_OFF_BLOCKS       260U
@@ -45,19 +53,30 @@ static uint16_t g_play_buf[FULL_STEREO_LEN];
 static DMA_HandleTypeDef g_hdma_sai_rx;
 
 static float g_in_buf[BLOCK_SIZE];
+static float g_out_buf[BLOCK_SIZE];
 static float g_line_buf[BLOCK_SIZE];
 static float g_dc_x1 = 0.0f, g_dc_y1 = 0.0f;
 static float g_line_dc_x1 = 0.0f, g_line_dc_y1 = 0.0f;
+
+static spec_engine_t g_eng;
 
 static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_monitor_on = 1;
+static uint8_t              g_log_scale = 0;
+static uint8_t              g_frozen = 0;
+static spec_theme_t         g_theme = SPEC_THEME_DARK;
 static input_sel_t          g_input_sel = INPUT_AUTO;
 static uint8_t              g_active_linein = 0;
+static uint8_t              g_input_changed = 0;
 static uint32_t             g_line_on_cnt = 0;
 static uint32_t             g_line_off_cnt = 0;
 static uint8_t              g_volume = 60;
+static uint32_t             g_hop_count = 0;
+static uint8_t              g_col_pending = 0;
+
+/* ---------- UART printf hook ---------- */
 
 int __io_putchar(int ch)
 {
@@ -69,6 +88,20 @@ int __io_putchar(int ch)
     HAL_UART_Transmit(&huart1, &c, 1, 10);
     return ch;
 }
+
+/* ---------- DWT cycle counter ---------- */
+
+#define DWT_LAR_REG (*(volatile uint32_t *)0xE0001FB0U)
+
+static void dwt_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT_LAR_REG = 0xC5ACCE55U;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+/* ---------- BSP Audio IN DMA callbacks ---------- */
 
 void BSP_AUDIO_IN_HalfTransfer_CallBack(void)
 {
@@ -84,6 +117,8 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
 
 void BSP_AUDIO_IN_Error_CallBack(void)  { BSP_LED_On(LED_RED); }
 void BSP_AUDIO_OUT_Error_CallBack(void) { BSP_LED_On(LED_RED); }
+
+/* ---------- SAI1_Block_B (WM8994 Line-In) Slave Synchronous RX ---------- */
 
 static void linein_sai_init(void)
 {
@@ -150,6 +185,8 @@ static void linein_sai_init(void)
     __HAL_SAI_ENABLE(&haudio_in_sai);
 }
 
+/* ---------- Audio hop processing ---------- */
+
 static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo)
 {
     float line_peak = 0.0f;
@@ -169,6 +206,7 @@ static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo
         if (a > line_peak) line_peak = a;
     }
 
+    uint8_t prev_in = g_active_linein;
     if (g_input_sel == INPUT_LINEIN) {
         g_active_linein = 1;
     } else if (g_input_sel == INPUT_MIC) {
@@ -182,6 +220,7 @@ static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo
         if (g_line_off_cnt < LINEIN_OFF_BLOCKS) g_line_off_cnt++;
         if (g_line_off_cnt >= LINEIN_OFF_BLOCKS) g_active_linein = 0;
     }
+    if (g_active_linein != prev_in) g_input_changed = 1;
 
     if (g_active_linein) {
         memcpy(g_in_buf, g_line_buf, sizeof(g_in_buf));
@@ -196,14 +235,15 @@ static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo
         }
     }
 
-    /* TODO (7A): Compute Hann-windowed 50%-overlap STFT (256/512/1024/2048) and
-     *            scroll 256-color viridis/magma waterfall column via DMA2D.
-     * TODO (7B): Optional STFT spectral subtraction + ISTFT overlap-add denoiser.
-     */
+    spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf);
+    g_hop_count++;
+    if ((g_hop_count & 1U) == 0U && !g_frozen) {
+        g_col_pending = 1U;
+    }
 
     if (g_monitor_on) {
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
-            int32_t s = __SSAT((int32_t)(g_in_buf[i] * 32767.0f), 16);
+            int32_t s = __SSAT((int32_t)(g_out_buf[i] * 32767.0f), 16);
             uint16_t u = (uint16_t)(int16_t)s;
             out_stereo[2U * i]      = u;
             out_stereo[2U * i + 1U] = u;
@@ -213,17 +253,99 @@ static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo
     }
 }
 
+static spec_ui_state_t build_ui_state(void)
+{
+    spec_ui_state_t st = {
+        .active_linein  = g_active_linein,
+        .log_scale      = g_log_scale,
+        .denoise_en     = g_eng.denoise_en,
+        .noise_learning = g_eng.noise_learning,
+        .noise_ready    = g_eng.noise_ready,
+        .frozen         = g_frozen,
+        .theme          = g_theme,
+        .fft_size       = g_eng.fft_size,
+        .stft_cycles    = g_eng.last_stft_cycles
+    };
+    return st;
+}
+
+static void print_status(void)
+{
+    printf("[SPEC] N=%lu %s %s dn=%s in=%s cyc=%lu ovr=%lu\n",
+           (unsigned long)g_eng.fft_size,
+           g_log_scale ? "LOG" : "LIN",
+           (g_theme == SPEC_THEME_LIGHT) ? "LIGHT" : "DARK",
+           g_eng.denoise_en ? "ON" : "OFF",
+           g_active_linein ? "LINE" : "MIC",
+           (unsigned long)g_eng.last_stft_cycles,
+           (unsigned long)g_overruns);
+}
+
+static void print_help(void)
+{
+    printf("Controls (USART1 115200 8N1, touchscreen, or blue USER button):\n");
+    printf("  n   : cycle STFT window size (256 / 512 / 1024 / 2048)\n");
+    printf("  x   : toggle Linear / Log frequency axis\n");
+    printf("  d   : toggle 7B STFT spectral subtraction denoiser (also USER button)\n");
+    printf("  c   : capture 0.23 s background noise profile for denoiser\n");
+    printf("  f   : freeze / resume waterfall (freeze before SWD framebuffer dump)\n");
+    printf("  t   : toggle Dark / Light (print-ready white) UI theme\n");
+    printf("  m   : toggle headphone monitor pass-through\n");
+    printf("  i   : cycle input source (Auto / Mic / Line-In)\n");
+    printf("  +/- : headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
+    printf("  p/h : print status / show help\n\n");
+}
+
+static void handle_event(spec_ui_evt_t evt)
+{
+    if (evt == SPEC_UI_EVT_CYCLE_SIZE) {
+        spec_size_idx_t next = (spec_size_idx_t)((g_eng.size_idx + 1U) % SPEC_N_COUNT);
+        spec_engine_set_size(&g_eng, next);
+        print_status();
+    } else if (evt == SPEC_UI_EVT_TOGGLE_SCALE) {
+        g_log_scale = !g_log_scale;
+        print_status();
+    } else if (evt == SPEC_UI_EVT_TOGGLE_DENOISE) {
+        if (!g_eng.denoise_en && !g_eng.noise_ready) {
+            spec_engine_start_noise_learn(&g_eng);
+            printf("[DENOISE] Learning background noise (0.23 s)...\n");
+        }
+        spec_engine_set_denoise(&g_eng, !g_eng.denoise_en);
+        if (g_eng.denoise_en) BSP_LED_On(LED_GREEN); else BSP_LED_Off(LED_GREEN);
+        print_status();
+    } else if (evt == SPEC_UI_EVT_LEARN_NOISE) {
+        spec_engine_start_noise_learn(&g_eng);
+        printf("[DENOISE] Learning background noise (0.23 s)...\n");
+    } else if (evt == SPEC_UI_EVT_TOGGLE_FREEZE) {
+        g_frozen = !g_frozen;
+        print_status();
+    } else if (evt == SPEC_UI_EVT_TOGGLE_THEME) {
+        g_theme = (g_theme == SPEC_THEME_DARK) ? SPEC_THEME_LIGHT : SPEC_THEME_DARK;
+        print_status();
+    }
+}
+
+/* ---------- Public entry points ---------- */
+
 void app_spec_init(void)
 {
+    dwt_init();
     BSP_LED_Init(LED_GREEN);
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
-    printf("\n\n=== STM32F769I-DISCO Chapter 7: Spectrogram Waterfall Starter ===\n");
-    printf("fs=22050 Hz, B=%u (11.61 ms), pass-through ready for STFT + DMA2D waterfall\n",
+    printf("\n\n=== STM32F769I-DISCO Chapter 7: STFT Spectrogram & Denoiser ===\n");
+    printf("fs=22050 Hz, hop=%u (11.61 ms), 7A DMA2D waterfall + 7B spectral subtraction\n",
            (unsigned)BLOCK_SIZE);
 
     if (BSP_SDRAM_Init() != SDRAM_OK) Error_Handler();
+
+    spec_engine_init(&g_eng, (float)AUDIO_FS);
+
+    spec_ui_state_t st = build_ui_state();
+    if (!spec_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &st, (float)AUDIO_FS)) {
+        printf("WARNING: LCD init failed, continuing with UART-only control.\n");
+    }
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
@@ -243,7 +365,8 @@ void app_spec_init(void)
     }
     BSP_AUDIO_IN_AllocScratch(g_scratch, SCRATCH_BUFF_SIZE);
 
-    BSP_LED_On(LED_GREEN);
+    print_help();
+
     g_overruns = 0;
     g_rec_state = BUF_NONE;
     if (BSP_AUDIO_IN_Record(g_rec_buf, FULL_STEREO_LEN) != AUDIO_OK) Error_Handler();
@@ -251,6 +374,10 @@ void app_spec_init(void)
 
 void app_spec_loop(void)
 {
+    static uint8_t  prev_btn = 0;
+    static uint32_t last_btn_tick = 0;
+    static uint32_t last_ts_tick = 0;
+
     buf_state_t state = g_rec_state;
     if (state != BUF_NONE) {
         g_rec_state = BUF_NONE;
@@ -262,6 +389,73 @@ void app_spec_loop(void)
             }
         } else {
             process_audio_block(&g_rec_buf[HALF_STEREO_LEN], &g_play_buf[HALF_STEREO_LEN]);
+        }
+    }
+
+    /* Push waterfall column when ready and no new audio block is waiting */
+    if (g_col_pending && g_rec_state == BUF_NONE) {
+        g_col_pending = 0;
+        spec_ui_state_t st = build_ui_state();
+        spec_ui_update_chrome(&st, (float)AUDIO_FS);
+        spec_ui_push_column(&g_eng, &st);
+    }
+
+    uint32_t now = HAL_GetTick();
+
+    /* Blue USER button toggles 7B denoiser */
+    uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
+    if (btn && !prev_btn && (now - last_btn_tick >= 180U)) {
+        last_btn_tick = now;
+        handle_event(SPEC_UI_EVT_TOGGLE_DENOISE);
+    }
+    prev_btn = btn;
+
+    /* Poll touch screen at ~20 Hz */
+    if (now - last_ts_tick >= 50U) {
+        last_ts_tick = now;
+        spec_ui_evt_t evt = spec_ui_poll_touch(now);
+        if (evt != SPEC_UI_EVT_NONE) {
+            handle_event(evt);
+        }
+        spec_ui_state_t st = build_ui_state();
+        spec_ui_update_chrome(&st, (float)AUDIO_FS);
+    }
+
+    if (g_input_changed) {
+        g_input_changed = 0;
+        printf("[INPUT] active=%s (%s)\n",
+               g_active_linein ? "Line-In" : "PDM Mic",
+               k_input_sel_names[g_input_sel]);
+    }
+
+    uint8_t ch = 0;
+    if (HAL_UART_Receive(&huart1, &ch, 1, 0) == HAL_OK) {
+        if (ch == 'n' || ch == 'N')      handle_event(SPEC_UI_EVT_CYCLE_SIZE);
+        else if (ch == 'x' || ch == 'X') handle_event(SPEC_UI_EVT_TOGGLE_SCALE);
+        else if (ch == 'd' || ch == 'D') handle_event(SPEC_UI_EVT_TOGGLE_DENOISE);
+        else if (ch == 'c' || ch == 'C') handle_event(SPEC_UI_EVT_LEARN_NOISE);
+        else if (ch == 'f' || ch == 'F') handle_event(SPEC_UI_EVT_TOGGLE_FREEZE);
+        else if (ch == 't' || ch == 'T') handle_event(SPEC_UI_EVT_TOGGLE_THEME);
+        else if (ch == 'm' || ch == 'M') {
+            g_monitor_on = !g_monitor_on;
+            printf("[MON] %s\n", g_monitor_on ? "ON" : "OFF");
+        } else if (ch == 'i' || ch == 'I') {
+            g_input_sel = (input_sel_t)((g_input_sel + 1U) % INPUT_SEL_COUNT);
+            g_line_on_cnt = 0;
+            g_line_off_cnt = 0;
+            printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
+        } else if (ch == '+' || ch == '=') {
+            if (g_volume <= 90) g_volume += 5;
+            if (g_audio_out_started) BSP_AUDIO_OUT_SetVolume(g_volume);
+            print_status();
+        } else if (ch == '-' || ch == '_') {
+            if (g_volume >= 5) g_volume -= 5;
+            if (g_audio_out_started) BSP_AUDIO_OUT_SetVolume(g_volume);
+            print_status();
+        } else if (ch == 'p' || ch == 'P') {
+            print_status();
+        } else if (ch == 'h' || ch == 'H') {
+            print_help();
         }
     }
 }
