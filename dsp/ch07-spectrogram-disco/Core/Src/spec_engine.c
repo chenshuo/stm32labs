@@ -17,91 +17,11 @@
 
 const uint32_t k_spec_fft_sizes[SPEC_N_COUNT] = { 256U, 512U, 1024U, 2048U };
 
-/* ---------- Portable Radix-2 Real FFT for HOST_SIM (matches CMSIS-DSP packed layout) ---------- */
 #ifdef HOST_SIM
-
-static void host_cfft(float *re, float *im, uint32_t n, int inverse)
-{
-    for (uint32_t i = 1, j = 0; i < n; i++) {
-        uint32_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) {
-            float tr = re[i]; re[i] = re[j]; re[j] = tr;
-            float ti = im[i]; im[i] = im[j]; im[j] = ti;
-        }
-    }
-    const double sign = inverse ? +1.0 : -1.0;
-    for (uint32_t len = 2; len <= n; len <<= 1) {
-        double ang = sign * 2.0 * M_PI / (double)len;
-        float wlr = (float)cos(ang);
-        float wli = (float)sin(ang);
-        for (uint32_t i = 0; i < n; i += len) {
-            float wr = 1.0f, wi = 0.0f;
-            for (uint32_t j = 0; j < len / 2U; j++) {
-                float ur = re[i + j];
-                float ui = im[i + j];
-                float vr = re[i + j + len / 2U] * wr - im[i + j + len / 2U] * wi;
-                float vi = re[i + j + len / 2U] * wi + im[i + j + len / 2U] * wr;
-                re[i + j] = ur + vr;
-                im[i + j] = ui + vi;
-                re[i + j + len / 2U] = ur - vr;
-                im[i + j + len / 2U] = ui - vi;
-                float nwr = wr * wlr - wi * wli;
-                wi = wr * wli + wi * wlr;
-                wr = nwr;
-            }
-        }
-    }
-    if (inverse) {
-        float inv_n = 1.0f / (float)n;
-        for (uint32_t i = 0; i < n; i++) {
-            re[i] *= inv_n;
-            im[i] *= inv_n;
-        }
-    }
-}
-
-/* Pack forward/inverse real FFT in CMSIS-DSP arm_rfft_fast_f32 layout */
-static void host_rfft_packed(const float *in, float *out, uint32_t n, int inverse)
-{
-    static float re[SPEC_MAX_FFT];
-    static float im[SPEC_MAX_FFT];
-
-    if (!inverse) {
-        for (uint32_t i = 0; i < n; i++) {
-            re[i] = in[i];
-            im[i] = 0.0f;
-        }
-        host_cfft(re, im, n, 0);
-        out[0] = re[0];
-        out[1] = re[n / 2U];
-        for (uint32_t k = 1U; k < n / 2U; k++) {
-            out[2U * k]      = re[k];
-            out[2U * k + 1U] = im[k];
-        }
-    } else {
-        re[0] = in[0]; im[0] = 0.0f;
-        re[n / 2U] = in[1]; im[n / 2U] = 0.0f;
-        for (uint32_t k = 1U; k < n / 2U; k++) {
-            re[k] = in[2U * k];
-            im[k] = in[2U * k + 1U];
-            re[n - k] =  re[k];
-            im[n - k] = -im[k];
-        }
-        host_cfft(re, im, n, 1);
-        for (uint32_t i = 0; i < n; i++) {
-            out[i] = re[i];
-        }
-    }
-}
-
+#include "host_rfft.h"
 static inline uint32_t read_cycles(void) { return 0U; }
-
 #else /* STM32 Cortex-M7 */
-
 static inline uint32_t read_cycles(void) { return DWT->CYCCNT; }
-
 #endif
 
 static void build_wf_window(spec_engine_t *eng)

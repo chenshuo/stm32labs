@@ -36,3 +36,7 @@ JLinkLog.txt
 
 # IAR
 settings/
+
+# Python bytecode
+__pycache__/
+*.pyc

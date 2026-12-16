@@ -1,32 +1,13 @@
 #include "fft_ui.h"
 
-#include "stm32f769i_discovery_lcd.h"
-#include "stm32f769i_discovery_ts.h"
-
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-#define UI_W                800U
-#define UI_H                480U
-
-/* Dark slate color palette (ARGB8888) */
-#define COL_BG              0xFF0F172AU
-#define COL_TOPBAR          0xFF1E293BU
-#define COL_CARD            0xFF162033U
-#define COL_BORDER          0xFF334155U
-#define COL_GRID            0xFF263449U
-#define COL_TEXT            0xFFF1F5F9U
-#define COL_MUTED           0xFF94A3B8U
-#define COL_CYAN            0xFF22D3EEU
-#define COL_CYAN_FILL       0xFF0E4F66U
-#define COL_AMBER           0xFFF59E0BU
-#define COL_GOLD            0xFFFACC15U
-#define COL_GREEN           0xFF22C55EU
-#define COL_PILL_ON         0xFF16A34AU
-#define COL_PILL_OFF        0xFFDC2626U
-#define COL_BTN_BG          0xFF1E293BU
-#define COL_BTN_ACT         0xFF0284C7U
+#ifndef HOST_SIM
+#include "stm32f769i_discovery_lcd.h"
+#include "stm32f769i_discovery_ts.h"
+#endif
 
 /* Main spectrum plot geometry */
 #define PLOT_X0             56U
@@ -49,17 +30,93 @@
 #define BTN_GAP             8U
 #define BTN_X0              14U
 
+typedef struct {
+    uint32_t bg;
+    uint32_t topbar;
+    uint32_t card;
+    uint32_t border;
+    uint32_t grid;
+    uint32_t text;
+    uint32_t muted;
+    uint32_t trace;
+    uint32_t trace_fill;
+    uint32_t peak_env;
+    uint32_t marker;
+    uint32_t tune_ok;
+    uint32_t tune_off;
+    uint32_t thd_text;
+    uint32_t pill_on;
+    uint32_t pill_off;
+    uint32_t pill_idle;
+    uint32_t pill_text;
+    uint32_t btn_bg;
+    uint32_t btn_act;
+} fft_pal_t;
+
+static const fft_pal_t k_pal_dark = {
+    .bg         = 0xFF0F172AU,
+    .topbar     = 0xFF1E293BU,
+    .card       = 0xFF162033U,
+    .border     = 0xFF334155U,
+    .grid       = 0xFF263449U,
+    .text       = 0xFFF1F5F9U,
+    .muted      = 0xFF94A3B8U,
+    .trace      = 0xFF22D3EEU,
+    .trace_fill = 0xFF0E4F66U,
+    .peak_env   = 0xFFF59E0BU,
+    .marker     = 0xFFFACC15U,
+    .tune_ok    = 0xFF22C55EU,
+    .tune_off   = 0xFF22D3EEU,
+    .thd_text   = 0xFFF59E0BU,
+    .pill_on    = 0xFF16A34AU,
+    .pill_off   = 0xFFDC2626U,
+    .pill_idle  = 0xFF334155U,
+    .pill_text  = 0xFFFFFFFFU,
+    .btn_bg     = 0xFF1E293BU,
+    .btn_act    = 0xFF0284C7U
+};
+
+static const fft_pal_t k_pal_light = {
+    .bg         = 0xFFFFFFFFU,
+    .topbar     = 0xFFF1F5F9U,
+    .card       = 0xFFFFFFFFU,
+    .border     = 0xFF94A3B8U,
+    .grid       = 0xFFE2E8F0U,
+    .text       = 0xFF0F172AU,
+    .muted      = 0xFF475569U,
+    .trace      = 0xFF0369A1U,
+    .trace_fill = 0xFFBAE6FDU,
+    .peak_env   = 0xFFEA580CU,
+    .marker     = 0xFFB45309U,
+    .tune_ok    = 0xFF15803DU,
+    .tune_off   = 0xFF0369A1U,
+    .thd_text   = 0xFFC2410CU,
+    .pill_on    = 0xFF15803DU,
+    .pill_off   = 0xFFB91C1CU,
+    .pill_idle  = 0xFF64748BU,
+    .pill_text  = 0xFFFFFFFFU,
+    .btn_bg     = 0xFFE2E8F0U,
+    .btn_act    = 0xFF0369A1U
+};
+
 static struct {
-    uint8_t  ready;
-    uint8_t  ts_ok;
-    uint32_t last_touch_ms;
-    uint8_t  prev_linein;
-    uint8_t  prev_frozen;
+    uint32_t       *fb;
+    uint8_t         ready;
+    uint8_t         ts_ok;
+    uint32_t        last_touch_ms;
+    uint8_t         prev_linein;
+    uint8_t         prev_frozen;
     uint8_t         prev_log;
     fft_peak_mode_t prev_pkmode;
     uint32_t        prev_fft_size;
-    fft_win_t prev_win;
+    fft_win_t       prev_win;
+    fb_theme_t      prev_theme;
 } g_ui;
+
+static inline const fft_pal_t *get_pal(fb_theme_t theme)
+{
+    return (theme == FB_THEME_LIGHT) ? &k_pal_light : &k_pal_dark;
+}
 
 static uint16_t db_to_y(float db)
 {
@@ -97,145 +154,123 @@ static float x_to_freq(uint16_t dx, uint8_t log_scale)
 
 static void draw_topbar(const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
+    const fft_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     char buf[40];
 
-    BSP_LCD_SetTextColor(COL_TOPBAR);
-    BSP_LCD_FillRect(0, 0, UI_W, 44);
-    BSP_LCD_SetTextColor(COL_BORDER);
-    BSP_LCD_DrawHLine(0, 44, UI_W);
+    fb_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
+    fb_hline(fb, 0, 44, FB_UI_W, p->border);
 
-    BSP_LCD_SetFont(&Font20);
-    BSP_LCD_SetBackColor(COL_TOPBAR);
-    BSP_LCD_SetTextColor(COL_TEXT);
-    BSP_LCD_DisplayStringAt(14, 12, (uint8_t *)"Ch6: Real-Time FFT Analyzer", LEFT_MODE);
+    fb_draw_text(fb, 14, 12, "Ch6: Real-Time FFT Analyzer", &Font20, p->text, p->topbar);
 
     /* Input badge */
-    uint32_t in_col = st->active_linein ? COL_BTN_ACT : COL_BORDER;
-    BSP_LCD_SetTextColor(in_col);
-    BSP_LCD_FillRect(430, 8, 108, 28);
-    BSP_LCD_SetFont(&Font16);
-    BSP_LCD_SetBackColor(in_col);
-    BSP_LCD_SetTextColor(COL_TEXT);
-    BSP_LCD_DisplayStringAt(438, 14,
-                            (uint8_t *)(st->active_linein ? "IN: LINE" : "IN: MIC "),
-                            LEFT_MODE);
+    uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
+    fb_fill_rect(fb, 430, 8, 108, 28, in_col);
+    fb_draw_text(fb, 440, 14, st->active_linein ? "IN: LINE" : "IN: MIC ", &Font16, p->pill_text, in_col);
 
     /* Freeze badge */
-    uint32_t fr_col = st->frozen ? COL_PILL_OFF : COL_PILL_ON;
-    BSP_LCD_SetTextColor(fr_col);
-    BSP_LCD_FillRect(548, 8, 92, 28);
-    BSP_LCD_SetBackColor(fr_col);
-    BSP_LCD_SetTextColor(COL_TEXT);
-    BSP_LCD_DisplayStringAt(558, 14, (uint8_t *)(st->frozen ? "FROZEN" : " LIVE "), LEFT_MODE);
+    uint32_t fr_col = st->frozen ? p->pill_off : p->pill_on;
+    fb_fill_rect(fb, 548, 8, 92, 28, fr_col);
+    fb_draw_text(fb, 561, 14, st->frozen ? "FROZEN" : " LIVE ", &Font16, p->pill_text, fr_col);
 
     /* Resolution readout */
     float df = an->fs / (float)an->fft_size;
     snprintf(buf, sizeof(buf), "df=%.1fHz", (double)df);
-    BSP_LCD_SetBackColor(COL_TOPBAR);
-    BSP_LCD_SetTextColor(COL_MUTED);
-    BSP_LCD_DisplayStringAt(652, 14, (uint8_t *)buf, LEFT_MODE);
+    fb_draw_text(fb, 652, 14, buf, &Font16, p->muted, p->topbar);
 }
 
-static void draw_readout_strip(const fft_analyzer_t *an)
+static void draw_readout_strip(const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
+    const fft_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     char buf[48];
 
-    BSP_LCD_SetTextColor(COL_CARD);
-    BSP_LCD_FillRect(14, 50, UI_W - 28, 44);
-    BSP_LCD_SetTextColor(COL_BORDER);
-    BSP_LCD_DrawRect(14, 50, UI_W - 28, 44);
-
-    BSP_LCD_SetBackColor(COL_CARD);
-    BSP_LCD_SetFont(&Font20);
+    fb_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
+    fb_draw_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->border);
 
     if (an->res.has_tone) {
         snprintf(buf, sizeof(buf), "f0: %7.1f Hz", (double)an->res.peak_freq_hz);
-        BSP_LCD_SetTextColor(COL_GOLD);
-        BSP_LCD_DisplayStringAt(26, 62, (uint8_t *)buf, LEFT_MODE);
+        fb_draw_text(fb, 26, 62, buf, &Font20, p->marker, p->card);
 
         snprintf(buf, sizeof(buf), "%-3s %+3ldc", an->res.note_name, (long)an->res.cents);
-        BSP_LCD_SetTextColor((an->res.cents >= -10 && an->res.cents <= 10) ? COL_GREEN : COL_CYAN);
-        BSP_LCD_DisplayStringAt(252, 62, (uint8_t *)buf, LEFT_MODE);
+        uint32_t tune_col = (an->res.cents >= -10 && an->res.cents <= 10) ? p->tune_ok : p->tune_off;
+        fb_draw_text(fb, 246, 62, buf, &Font20, tune_col, p->card);
 
         snprintf(buf, sizeof(buf), "%5.1f dBFS", (double)an->res.peak_db);
-        BSP_LCD_SetTextColor(COL_TEXT);
-        BSP_LCD_DisplayStringAt(392, 62, (uint8_t *)buf, LEFT_MODE);
+        fb_draw_text(fb, 382, 62, buf, &Font20, p->text, p->card);
     } else {
-        BSP_LCD_SetTextColor(COL_MUTED);
-        BSP_LCD_DisplayStringAt(26, 62, (uint8_t *)"f0:    ---  Hz   --         (low signal)", LEFT_MODE);
+        fb_draw_text(fb, 26, 62, "f0:    ---  Hz   --         (low signal)", &Font20, p->muted, p->card);
     }
 
-    BSP_LCD_SetFont(&Font16);
     if (an->res.has_thd) {
         snprintf(buf, sizeof(buf), "THD %4.1f%%", (double)an->res.thd_pct);
-        BSP_LCD_SetTextColor(COL_AMBER);
+        fb_draw_text(fb, 544, 64, buf, &Font16, p->thd_text, p->card);
     } else {
-        snprintf(buf, sizeof(buf), "THD  --- ");
-        BSP_LCD_SetTextColor(COL_MUTED);
+        fb_draw_text(fb, 544, 64, "THD  --- ", &Font16, p->muted, p->card);
     }
-    BSP_LCD_DisplayStringAt(552, 64, (uint8_t *)buf, LEFT_MODE);
 
-    snprintf(buf, sizeof(buf), "%5lu cyc", (unsigned long)an->res.fft_cycles);
-    BSP_LCD_SetTextColor(COL_MUTED);
-    BSP_LCD_DisplayStringAt(668, 64, (uint8_t *)buf, LEFT_MODE);
+    if (an->res.fft_cycles > 0U) {
+        snprintf(buf, sizeof(buf), "%5lu cyc", (unsigned long)an->res.fft_cycles);
+    } else {
+        snprintf(buf, sizeof(buf), "%4.1f kHz", (double)(an->fs * 0.001f));
+    }
+    fb_draw_text(fb, 670, 64, buf, &Font16, p->muted, p->card);
 }
 
-static void draw_x_axis_labels(uint8_t log_scale)
+static void draw_x_axis_labels(const fft_ui_state_t *st)
 {
-    BSP_LCD_SetTextColor(COL_BG);
-    BSP_LCD_FillRect(0, PLOT_Y1 + 2, UI_W, 22);
+    const fft_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
 
-    BSP_LCD_SetFont(&Font12);
-    BSP_LCD_SetBackColor(COL_BG);
-    BSP_LCD_SetTextColor(COL_MUTED);
+    fb_fill_rect(fb, PLOT_X0 - 10U, PLOT_Y1 + 2U, FB_UI_W - (PLOT_X0 - 10U), 22U, p->bg);
 
-    if (log_scale) {
-        BSP_LCD_DisplayStringAt(PLOT_X0 - 6, PLOT_Y1 + 5, (uint8_t *)"20", LEFT_MODE);
-        BSP_LCD_DisplayStringAt(freq_to_x(100.0f, 1) - 10, PLOT_Y1 + 5, (uint8_t *)"100", LEFT_MODE);
-        BSP_LCD_DisplayStringAt(freq_to_x(500.0f, 1) - 10, PLOT_Y1 + 5, (uint8_t *)"500", LEFT_MODE);
-        BSP_LCD_DisplayStringAt(freq_to_x(1000.0f, 1) - 6, PLOT_Y1 + 5, (uint8_t *)"1k", LEFT_MODE);
-        BSP_LCD_DisplayStringAt(freq_to_x(4000.0f, 1) - 6, PLOT_Y1 + 5, (uint8_t *)"4k", LEFT_MODE);
-        BSP_LCD_DisplayStringAt(freq_to_x(10000.0f, 1) - 10, PLOT_Y1 + 5, (uint8_t *)"10k", LEFT_MODE);
-        BSP_LCD_DisplayStringAt(PLOT_X1 - 22, PLOT_Y1 + 5, (uint8_t *)"20k", LEFT_MODE);
+    if (st->log_scale) {
+        fb_draw_text(fb, PLOT_X0 - 6U, PLOT_Y1 + 6U, "20", &Font12, p->muted, p->bg);
+        fb_draw_text(fb, freq_to_x(100.0f, 1) - 10U, PLOT_Y1 + 6U, "100", &Font12, p->muted, p->bg);
+        fb_draw_text(fb, freq_to_x(500.0f, 1) - 10U, PLOT_Y1 + 6U, "500", &Font12, p->muted, p->bg);
+        fb_draw_text(fb, freq_to_x(1000.0f, 1) - 6U, PLOT_Y1 + 6U, "1k", &Font12, p->muted, p->bg);
+        fb_draw_text(fb, freq_to_x(4000.0f, 1) - 6U, PLOT_Y1 + 6U, "4k", &Font12, p->muted, p->bg);
+        fb_draw_text(fb, freq_to_x(10000.0f, 1) - 10U, PLOT_Y1 + 6U, "10k", &Font12, p->muted, p->bg);
+        fb_draw_text(fb, PLOT_X1 - 22U, PLOT_Y1 + 6U, "20k", &Font12, p->muted, p->bg);
     } else {
         static const char *const k_lin_lbl[] = { "0", "2k", "4k", "6k", "8k", "10k", "12k" };
         for (uint32_t i = 0; i <= 6U; i++) {
             uint16_t lx = (uint16_t)(PLOT_X0 + i * (PLOT_W / 6U));
             if (i == 6U) lx -= 20U;
             else if (i > 0U) lx -= 8U;
-            BSP_LCD_DisplayStringAt(lx, PLOT_Y1 + 5, (uint8_t *)k_lin_lbl[i], LEFT_MODE);
+            fb_draw_text(fb, lx, PLOT_Y1 + 6U, k_lin_lbl[i], &Font12, p->muted, p->bg);
         }
     }
 }
 
-static void draw_y_axis_labels(void)
+static void draw_y_axis_labels(const fft_ui_state_t *st)
 {
+    const fft_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     static const int32_t k_dbs[] = { 0, -20, -40, -60, -80, -100 };
-    char buf[8];
-    BSP_LCD_SetFont(&Font12);
-    BSP_LCD_SetBackColor(COL_BG);
-    BSP_LCD_SetTextColor(COL_MUTED);
+    char buf[16];
+
     for (uint32_t i = 0; i < 6U; i++) {
         uint16_t y = db_to_y((float)k_dbs[i]);
         snprintf(buf, sizeof(buf), "%4ld", (long)k_dbs[i]);
-        BSP_LCD_DisplayStringAt(8, (y > 6U) ? (y - 5U) : 0U, (uint8_t *)buf, LEFT_MODE);
+        fb_draw_text(fb, 8, (y > 6U) ? (y - 5U) : 0U, buf, &Font12, p->muted, p->bg);
     }
 }
 
 static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
+    const fft_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     const uint32_t n_bins = an->fft_size / 2U;
     const float bin_hz = an->fs / (float)an->fft_size;
 
     /* Clear plot area */
-    BSP_LCD_SetTextColor(COL_CARD);
-    BSP_LCD_FillRect(PLOT_X0 + 1, PLOT_Y0 + 1, PLOT_W - 2, PLOT_H - 2);
+    fb_fill_rect(fb, PLOT_X0 + 1U, PLOT_Y0 + 1U, PLOT_W - 2U, PLOT_H - 2U, p->card);
 
     /* Horizontal dB gridlines every 20 dB */
-    BSP_LCD_SetTextColor(COL_GRID);
     for (int32_t db = -20; db >= -80; db -= 20) {
         uint16_t gy = db_to_y((float)db);
-        BSP_LCD_DrawHLine(PLOT_X0 + 1, gy, PLOT_W - 2);
+        fb_hline(fb, PLOT_X0 + 1U, gy, PLOT_W - 2U, p->grid);
     }
 
     /* Vertical frequency gridlines */
@@ -243,23 +278,24 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
         static const float k_gf[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000 };
         for (uint32_t i = 0; i < sizeof(k_gf) / sizeof(k_gf[0]); i++) {
             uint16_t gx = freq_to_x(k_gf[i], 1);
-            BSP_LCD_DrawVLine(gx, PLOT_Y0 + 1, PLOT_H - 2);
+            fb_vline(fb, gx, PLOT_Y0 + 1U, PLOT_H - 2U, p->grid);
         }
     } else {
         for (uint32_t i = 1; i < 6U; i++) {
             uint16_t gx = (uint16_t)(PLOT_X0 + i * (PLOT_W / 6U));
-            BSP_LCD_DrawVLine(gx, PLOT_Y0 + 1, PLOT_H - 2);
+            fb_vline(fb, gx, PLOT_Y0 + 1U, PLOT_H - 2U, p->grid);
         }
     }
 
     /* Draw spectrum in 2-px horizontal steps (360 columns, max-bin aggregation) */
-    uint16_t prev_x = PLOT_X0 + 1;
-    uint16_t prev_y = PLOT_Y1 - 1;
-    uint16_t prev_py = PLOT_Y1 - 1;
+    uint16_t prev_x = PLOT_X0 + 1U;
+    uint16_t prev_y = PLOT_Y1 - 1U;
+    uint16_t prev_py = PLOT_Y1 - 1U;
+    const uint8_t show_pk = (st->peak_mode != FFT_PEAK_OFF);
 
     for (uint16_t dx = 0; dx < PLOT_W - 2U; dx += 2U) {
         float f0 = x_to_freq(dx, st->log_scale);
-        float f1 = x_to_freq(dx + 2U, st->log_scale);
+        float f1 = x_to_freq((uint16_t)(dx + 2U), st->log_scale);
         int32_t k0 = (int32_t)floorf(f0 / bin_hz);
         int32_t k1 = (int32_t)ceilf(f1 / bin_hz);
         if (k0 < 1) k0 = 1;
@@ -268,7 +304,6 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
 
         float col_db = FFT_MIN_DB;
         float col_pk = FFT_MIN_DB;
-        const uint8_t show_pk = (st->peak_mode != FFT_PEAK_OFF);
         for (int32_t k = k0; k <= k1; k++) {
             if (an->mag_db[k] > col_db) col_db = an->mag_db[k];
             if (show_pk && an->peak_db[k] > col_pk) col_pk = an->peak_db[k];
@@ -279,24 +314,24 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
 
         /* Subtle vertical fill under live curve */
         if (y < PLOT_Y1 - 2U) {
-            BSP_LCD_SetTextColor(COL_CYAN_FILL);
-            BSP_LCD_DrawVLine(x, y, (PLOT_Y1 - 1U) - y);
+            fb_vline(fb, x, y, (uint16_t)((PLOT_Y1 - 1U) - y), p->trace_fill);
         }
 
         /* Peak hold envelope */
         if (show_pk) {
             uint16_t py = db_to_y(col_pk);
             if (dx > 0U) {
-                BSP_LCD_SetTextColor(COL_AMBER);
-                BSP_LCD_DrawLine(prev_x, prev_py, x, py);
+                fb_draw_line(fb, prev_x, prev_py, x, py, p->peak_env);
             }
             prev_py = py;
         }
 
-        /* Live spectrum trace */
+        /* Live spectrum trace (2 px stroke for print crispness) */
         if (dx > 0U) {
-            BSP_LCD_SetTextColor(COL_CYAN);
-            BSP_LCD_DrawLine(prev_x, prev_y, x, y);
+            fb_draw_line(fb, prev_x, prev_y, x, y, p->trace);
+            if (prev_y > PLOT_Y0 + 1U && y > PLOT_Y0 + 1U) {
+                fb_draw_line(fb, prev_x, prev_y - 1, x, y - 1, p->trace);
+            }
         }
 
         prev_x = x;
@@ -312,19 +347,19 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
             uint16_t py = db_to_y(an->res.peak_db);
             if (px > PLOT_X0 + 4U && px < PLOT_X1 - 4U &&
                 py > PLOT_Y0 + 4U && py < PLOT_Y1 - 4U) {
-                BSP_LCD_SetTextColor(COL_GOLD);
-                BSP_LCD_FillCircle(px, py, 4);
+                fb_fill_circle(fb, px, py, 4, p->marker);
             }
         }
     }
 
     /* Plot border */
-    BSP_LCD_SetTextColor(COL_BORDER);
-    BSP_LCD_DrawRect(PLOT_X0, PLOT_Y0, PLOT_W, PLOT_H);
+    fb_draw_rect(fb, PLOT_X0, PLOT_Y0, PLOT_W, PLOT_H, p->border);
 }
 
 static void draw_buttons(const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
+    const fft_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     char labels[BTN_COUNT][16];
     snprintf(labels[0], sizeof(labels[0]), "N:%lu", (unsigned long)an->fft_size);
     snprintf(labels[1], sizeof(labels[1]), "WIN:%s", k_fft_win_names[an->win_type]);
@@ -333,40 +368,38 @@ static void draw_buttons(const fft_analyzer_t *an, const fft_ui_state_t *st)
     snprintf(labels[4], sizeof(labels[4]), "%s", st->frozen ? "RESUME" : "FREEZE");
     snprintf(labels[5], sizeof(labels[5]), "INPUT");
 
-    BSP_LCD_SetFont(&Font16);
     for (uint32_t i = 0; i < BTN_COUNT; i++) {
         uint16_t bx = (uint16_t)(BTN_X0 + i * (BTN_W + BTN_GAP));
-        uint32_t bg = COL_BTN_BG;
-        if (i == 3U && st->peak_mode != FFT_PEAK_OFF) bg = COL_BTN_ACT;
-        if (i == 4U && st->frozen) bg = COL_PILL_OFF;
+        uint32_t bg = p->btn_bg;
+        uint32_t fg = p->text;
+        if (i == 3U && st->peak_mode != FFT_PEAK_OFF) { bg = p->btn_act; fg = p->pill_text; }
+        if (i == 4U && st->frozen) { bg = p->pill_off; fg = p->pill_text; }
 
-        BSP_LCD_SetTextColor(bg);
-        BSP_LCD_FillRect(bx, BTN_Y0, BTN_W, BTN_H);
-        BSP_LCD_SetTextColor(COL_BORDER);
-        BSP_LCD_DrawRect(bx, BTN_Y0, BTN_W, BTN_H);
+        fb_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        fb_draw_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
 
-        BSP_LCD_SetBackColor(bg);
-        BSP_LCD_SetTextColor(COL_TEXT);
         uint16_t len = (uint16_t)strlen(labels[i]);
-        uint16_t tx = (uint16_t)(bx + (BTN_W - len * 11U) / 2U);
-        BSP_LCD_DisplayStringAt(tx, BTN_Y0 + 14, (uint8_t *)labels[i], LEFT_MODE);
+        uint16_t tx = (uint16_t)(bx + (BTN_W - len * Font16.Width) / 2U);
+        fb_draw_text(fb, tx, BTN_Y0 + 14U, labels[i], &Font16, fg, bg);
     }
 }
 
-uint8_t fft_ui_init(const fft_analyzer_t *an, const fft_ui_state_t *st)
+uint8_t fft_ui_init(uint32_t *fb, const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
     memset(&g_ui, 0, sizeof(g_ui));
+    g_ui.fb = fb;
+
+#ifndef HOST_SIM
     if (BSP_LCD_Init() != LCD_OK) {
         return 0;
     }
-    BSP_LCD_LayerDefaultInit(0, LCD_FB_START_ADDRESS);
+    BSP_LCD_LayerDefaultInit(0, (uint32_t)fb);
     BSP_LCD_SelectLayer(0);
     BSP_LCD_DisplayOn();
-    BSP_LCD_Clear(COL_BG);
+    g_ui.ts_ok = (BSP_TS_Init(FB_UI_W, FB_UI_H) == TS_OK) ? 1U : 0U;
+#endif
 
-    g_ui.ts_ok = (BSP_TS_Init(UI_W, UI_H) == TS_OK) ? 1U : 0U;
     g_ui.ready = 1U;
-
     fft_ui_redraw_all(an, st);
     return 1U;
 }
@@ -375,10 +408,13 @@ void fft_ui_redraw_all(const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
     if (!g_ui.ready) return;
 
+    const fft_pal_t *p = get_pal(st->theme);
+    fb_clear(g_ui.fb, p->bg);
+
     draw_topbar(an, st);
-    draw_readout_strip(an);
-    draw_y_axis_labels();
-    draw_x_axis_labels(st->log_scale);
+    draw_readout_strip(an, st);
+    draw_y_axis_labels(st);
+    draw_x_axis_labels(st);
     draw_spectrum(an, st);
     draw_buttons(an, st);
 
@@ -388,11 +424,17 @@ void fft_ui_redraw_all(const fft_analyzer_t *an, const fft_ui_state_t *st)
     g_ui.prev_pkmode = st->peak_mode;
     g_ui.prev_fft_size = an->fft_size;
     g_ui.prev_win = an->win_type;
+    g_ui.prev_theme = st->theme;
 }
 
 void fft_ui_update(const fft_analyzer_t *an, const fft_ui_state_t *st)
 {
     if (!g_ui.ready) return;
+
+    if (st->theme != g_ui.prev_theme) {
+        fft_ui_redraw_all(an, st);
+        return;
+    }
 
     uint8_t top_dirty = (st->active_linein != g_ui.prev_linein) ||
                         (st->frozen != g_ui.prev_frozen) ||
@@ -406,14 +448,14 @@ void fft_ui_update(const fft_analyzer_t *an, const fft_ui_state_t *st)
         draw_topbar(an, st);
     }
     if (st->log_scale != g_ui.prev_log) {
-        draw_x_axis_labels(st->log_scale);
+        draw_x_axis_labels(st);
     }
     if (btn_dirty) {
         draw_buttons(an, st);
     }
 
     if (!st->frozen || btn_dirty) {
-        draw_readout_strip(an);
+        draw_readout_strip(an, st);
         draw_spectrum(an, st);
     }
 
@@ -425,6 +467,7 @@ void fft_ui_update(const fft_analyzer_t *an, const fft_ui_state_t *st)
     g_ui.prev_win = an->win_type;
 }
 
+#ifndef HOST_SIM
 fft_ui_evt_t fft_ui_poll_touch(uint32_t now_ms)
 {
     if (!g_ui.ready || !g_ui.ts_ok) {
@@ -441,6 +484,10 @@ fft_ui_evt_t fft_ui_poll_touch(uint32_t now_ms)
 
     uint16_t x = ts.touchX[0];
     uint16_t y = ts.touchY[0];
+    if (y < 44U) {
+        g_ui.last_touch_ms = now_ms;
+        return FFT_UI_EVT_TOGGLE_THEME;
+    }
     if (y >= BTN_Y0 && y <= BTN_Y0 + BTN_H) {
         for (uint32_t i = 0; i < BTN_COUNT; i++) {
             uint16_t bx = (uint16_t)(BTN_X0 + i * (BTN_W + BTN_GAP));
@@ -452,3 +499,4 @@ fft_ui_evt_t fft_ui_poll_touch(uint32_t now_ms)
     }
     return FFT_UI_EVT_NONE;
 }
+#endif

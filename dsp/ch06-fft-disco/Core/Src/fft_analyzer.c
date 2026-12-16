@@ -1,6 +1,10 @@
 #include "fft_analyzer.h"
 
+#ifdef HOST_SIM
+#include "host_rfft.h"
+#else
 #include "main.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -26,7 +30,11 @@ static const char *const k_note_names[12] = {
 
 static inline uint32_t dwt_cycles(void)
 {
+#ifdef HOST_SIM
+    return 0U;
+#else
     return DWT->CYCCNT;
+#endif
 }
 
 static void build_window(fft_analyzer_t *an)
@@ -64,7 +72,9 @@ void fft_analyzer_configure(fft_analyzer_t *an, fft_size_idx_t size_idx, fft_win
     an->fft_size = k_fft_sizes[size_idx];
     an->win_type = win;
 
+#ifndef HOST_SIM
     arm_rfft_fast_init_f32(&an->rfft, (uint16_t)an->fft_size);
+#endif
     build_window(an);
     fft_analyzer_clear_peak_hold(an);
 }
@@ -130,10 +140,17 @@ void fft_analyzer_compute(fft_analyzer_t *an)
         memcpy(&an->fft_in[first], &an->ring[0], (N - first) * sizeof(float));
     }
 
-    /* Timed core: window multiplication + CMSIS-DSP real FFT */
+    /* Timed core: window multiplication + real FFT */
     uint32_t t0 = dwt_cycles();
+#ifdef HOST_SIM
+    for (uint32_t i = 0; i < N; i++) {
+        an->fft_in[i] *= an->win[i];
+    }
+    host_rfft_packed(an->fft_in, an->fft_out, N, 0U);
+#else
     arm_mult_f32(an->fft_in, an->win, an->fft_in, N);
     arm_rfft_fast_f32(&an->rfft, an->fft_in, an->fft_out, 0);
+#endif
     an->res.fft_cycles = dwt_cycles() - t0;
 
     /* Compute single-sided magnitude spectrum in dBFS:
@@ -233,6 +250,7 @@ void fft_analyzer_compute(fft_analyzer_t *an)
     }
 }
 
+#ifndef HOST_SIM
 uint32_t fft_analyzer_bench_rfft(uint32_t fft_size)
 {
     static float bench_in[FFT_MAX_SIZE];
@@ -257,3 +275,4 @@ uint32_t fft_analyzer_bench_rfft(uint32_t fft_size)
     __enable_irq();
     return cyc;
 }
+#endif

@@ -1,7 +1,9 @@
 #ifndef FFT_ANALYZER_H
 #define FFT_ANALYZER_H
 
+#ifndef HOST_SIM
 #include "arm_math.h"
+#endif
 #include <stdint.h>
 
 #define FFT_MAX_SIZE        4096U
@@ -59,7 +61,9 @@ typedef struct {
     float           mag_db[FFT_MAX_BINS];
     float           peak_db[FFT_MAX_BINS];
 
+#ifndef HOST_SIM
     arm_rfft_fast_instance_f32 rfft;
+#endif
     fft_result_t    res;
 } fft_analyzer_t;
 
@@ -72,6 +76,8 @@ void     fft_analyzer_configure(fft_analyzer_t *an, fft_size_idx_t size_idx, fft
 void     fft_analyzer_clear_peak_hold(fft_analyzer_t *an);
 void     fft_analyzer_push_block(fft_analyzer_t *an, const float *samples, uint32_t len);
 void     fft_analyzer_compute(fft_analyzer_t *an);
+#ifndef HOST_SIM
 uint32_t fft_analyzer_bench_rfft(uint32_t fft_size);
+#endif
 
 #endif /* FFT_ANALYZER_H */

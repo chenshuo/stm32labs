@@ -64,15 +64,15 @@ python3 tools/render_wav.py input.wav out_dark.png --theme dark --fft 512
 python3 tools/render_wav.py noisy.wav out_dn.png --theme light --noise-sec 0.5 --denoise --out-wav clean.wav
 ```
 
-### 2. Live Board SWD Framebuffer Capture (`tools/dump_fb.py`)
+### 2. Live Board SWD Framebuffer Capture (`../common/dump_fb.py`)
 
 Reads the live 800×480 ARGB8888 LTDC framebuffer directly from SDRAM (`0xC0000000`, `1,536,000` bytes) over ST-LINK SWD — works with **all** STM32F769I-DISCO LCD labs (Ch4 EQ, Ch6 FFT, Ch7 Spectrogram):
 
 ```bash
 # Capture directly from a connected board (press FREEZE first for a tear-free frame)
-python3 tools/dump_fb.py board_screenshot.png
+python3 ../common/dump_fb.py board_screenshot.png
 
 # Or convert an existing GDB/OpenOCD raw memory dump:
 #   (gdb) dump binary memory fb.bin 0xC0000000 0xC0177000
-python3 tools/dump_fb.py board_screenshot.png --from-bin fb.bin
+python3 ../common/dump_fb.py board_screenshot.png --from-bin fb.bin
 ```

@@ -5,6 +5,7 @@
 #include "main.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_lcd.h"
 #include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
@@ -73,6 +74,7 @@ static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_monitor_on = 1;
 static uint8_t              g_log_scale = 0;
 static uint8_t              g_frozen = 0;
+static fb_theme_t           g_theme = FB_THEME_DARK;
 static uint8_t              g_frame_ready = 0;
 static input_sel_t          g_input_sel = INPUT_AUTO;
 static uint8_t              g_active_linein = 0;
@@ -320,6 +322,7 @@ static void print_help(void)
     printf("  x   : toggle frequency axis (Linear 0-12kHz / Log 20Hz-20kHz)\n");
     printf("  k   : cycle peak envelope (DECAY ~18dB/s / HOLD / OFF)\n");
     printf("  f   : freeze / resume spectrum display\n");
+    printf("  t   : toggle color theme (DARK / white print-ready LIGHT; also tap top bar)\n");
     printf("  r   : run DWT cycle benchmark for N=512..4096\n");
     printf("  m   : toggle headphone monitor (also blue USER button)\n");
     printf("  i   : cycle input source (Auto / Mic / Line-In)\n");
@@ -354,6 +357,9 @@ static void handle_ui_event(fft_ui_evt_t evt)
         g_line_on_cnt = 0;
         g_line_off_cnt = 0;
         printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
+    } else if (evt == FFT_UI_EVT_TOGGLE_THEME) {
+        g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+        printf("[THEME] %s\n", (g_theme == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
     }
 }
 
@@ -384,9 +390,10 @@ void app_fft_init(void)
         .monitor_on = g_monitor_on,
         .log_scale = g_log_scale,
         .peak_mode = g_fft.peak_mode,
-        .frozen = g_frozen
+        .frozen = g_frozen,
+        .theme = g_theme
     };
-    if (!fft_ui_init(&g_fft, &st)) {
+    if (!fft_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_fft, &st)) {
         printf("WARNING: LCD init failed, continuing with UART-only control.\n");
     }
 
@@ -477,7 +484,8 @@ void app_fft_loop(void)
             .monitor_on = g_monitor_on,
             .log_scale = g_log_scale,
             .peak_mode = g_fft.peak_mode,
-            .frozen = g_frozen
+            .frozen = g_frozen,
+            .theme = g_theme
         };
         fft_ui_update(&g_fft, &st);
     }
@@ -502,6 +510,8 @@ void app_fft_loop(void)
             handle_ui_event(FFT_UI_EVT_TOGGLE_PEAK_HOLD);
         } else if (ch == 'f' || ch == 'F') {
             handle_ui_event(FFT_UI_EVT_TOGGLE_FREEZE);
+        } else if (ch == 't' || ch == 'T') {
+            handle_ui_event(FFT_UI_EVT_TOGGLE_THEME);
         } else if (ch == 'r' || ch == 'R') {
             run_rfft_benchmark();
         } else if (ch == 'm' || ch == 'M') {

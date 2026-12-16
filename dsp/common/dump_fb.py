@@ -14,54 +14,13 @@ Examples:
 
 import argparse
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
-import zlib
 from pathlib import Path
 
-WIDTH = 800
-HEIGHT = 480
-FB_ADDR = "0xC0000000"
-FB_BYTES = WIDTH * HEIGHT * 4  # 1,536,000 bytes (ARGB8888)
-
-
-def write_png_rgb(path: Path, width: int, height: int, rgb_bytes: bytes) -> None:
-    stride = width * 3
-    raw = bytearray((stride + 1) * height)
-    for y in range(height):
-        src_off = y * stride
-        dst_off = y * (stride + 1)
-        raw[dst_off] = 0
-        raw[dst_off + 1 : dst_off + 1 + stride] = rgb_bytes[src_off : src_off + stride]
-
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
-    path.write_bytes(png)
-
-
-def argb8888_le_to_rgb(fb_bytes: bytes) -> bytes:
-    if len(fb_bytes) != FB_BYTES:
-        raise ValueError(f"Expected {FB_BYTES} bytes, got {len(fb_bytes)}")
-    try:
-        import numpy as np
-        arr = np.frombuffer(fb_bytes, dtype=np.uint8).reshape(HEIGHT, WIDTH, 4)
-        return arr[:, :, 2::-1].tobytes()
-    except ImportError:
-        rgb = bytearray(WIDTH * HEIGHT * 3)
-        j = 0
-        for i in range(0, FB_BYTES, 4):
-            rgb[j] = fb_bytes[i + 2]
-            rgb[j + 1] = fb_bytes[i + 1]
-            rgb[j + 2] = fb_bytes[i]
-            j += 3
-        return bytes(rgb)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from disco_fb import FB_ADDR, FB_BYTES, HEIGHT, WIDTH, argb8888_le_to_rgb, write_png_rgb
 
 
 def main() -> int:
@@ -86,7 +45,6 @@ def main() -> int:
             raw = dump_path.read_bytes()
 
     rgb = argb8888_le_to_rgb(raw)
-    args.output_png.parent.mkdir(parents=True, exist_ok=True)
     write_png_rgb(args.output_png, WIDTH, HEIGHT, rgb)
     print(f"Saved {args.output_png} ({WIDTH}x{HEIGHT})")
     return 0

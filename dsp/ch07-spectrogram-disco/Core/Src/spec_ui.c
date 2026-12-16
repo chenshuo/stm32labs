@@ -1,6 +1,6 @@
 #include "spec_ui.h"
 
-#include "fonts.h"
+#include "fb_draw.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -97,74 +97,7 @@ static struct {
     spec_ui_state_t prev;
 } g_ui;
 
-/* ---------- Portable ARGB8888 framebuffer drawing primitives ---------- */
-
-static inline void fb_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t col)
-{
-    uint32_t *fb = g_ui.fb;
-    for (uint16_t row = 0; row < h; row++) {
-        uint32_t *p = &fb[(uint32_t)(y + row) * SPEC_UI_W + x];
-        for (uint16_t dx = 0; dx < w; dx++) {
-            p[dx] = col;
-        }
-    }
-}
-
-static inline void fb_hline(uint16_t x, uint16_t y, uint16_t w, uint32_t col)
-{
-    fb_fill_rect(x, y, w, 1U, col);
-}
-
-static inline void fb_vline(uint16_t x, uint16_t y, uint16_t h, uint32_t col)
-{
-    fb_fill_rect(x, y, 1U, h, col);
-}
-
-static inline void fb_draw_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t col)
-{
-    fb_hline(x, y, w, col);
-    fb_hline(x, (uint16_t)(y + h - 1U), w, col);
-    fb_vline(x, y, h, col);
-    fb_vline((uint16_t)(x + w - 1U), y, h, col);
-}
-
-/* Exact ST sFONT bitmap renderer (pixel-identical on STM32 LCD and Linux host) */
-static void fb_draw_char(uint16_t x, uint16_t y, char ch, const sFONT *font,
-                         uint32_t fg, uint32_t bg)
-{
-    if (ch < 32 || ch > 126) ch = ' ';
-    uint16_t w = font->Width;
-    uint16_t h = font->Height;
-    uint16_t bpr = (uint16_t)((w + 7U) / 8U);
-    uint8_t offset = (uint8_t)(8U * bpr - w);
-    const uint8_t *glyph = &font->table[(uint32_t)(ch - 32) * h * bpr];
-
-    for (uint16_t row = 0; row < h; row++) {
-        const uint8_t *p = &glyph[(uint32_t)row * bpr];
-        uint32_t line = 0;
-        if (bpr == 1U) {
-            line = p[0];
-        } else if (bpr == 2U) {
-            line = ((uint32_t)p[0] << 8) | p[1];
-        } else {
-            line = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
-        }
-        uint32_t *dst = &g_ui.fb[(uint32_t)(y + row) * SPEC_UI_W + x];
-        for (uint16_t col = 0; col < w; col++) {
-            uint32_t bit = 1UL << (w - col + offset - 1U);
-            dst[col] = (line & bit) ? fg : bg;
-        }
-    }
-}
-
-static void fb_draw_text(uint16_t x, uint16_t y, const char *s, const sFONT *font,
-                         uint32_t fg, uint32_t bg)
-{
-    while (*s && (x + font->Width <= SPEC_UI_W)) {
-        fb_draw_char(x, y, *s++, font, fg, bg);
-        x = (uint16_t)(x + font->Width);
-    }
-}
+/* Drawing primitives provided by shared dsp/common/fb_draw.h */
 
 /* ---------- Colormaps (Inferno for Dark, Print-friendly White->Blue->Black for Light) ---------- */
 
@@ -220,42 +153,44 @@ static inline const theme_pal_t *get_pal(spec_theme_t theme)
 static void draw_topbar(const spec_ui_state_t *st)
 {
     const theme_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     char buf[40];
 
-    fb_fill_rect(0, 0, SPEC_UI_W, 44, p->topbar);
-    fb_hline(0, 44, SPEC_UI_W, p->border);
+    fb_fill_rect(fb, 0, 0, SPEC_UI_W, 44, p->topbar);
+    fb_hline(fb, 0, 44, SPEC_UI_W, p->border);
 
-    fb_draw_text(14, 12, "Ch7: STFT Spectrogram & Denoiser", &Font20, p->text, p->topbar);
+    fb_draw_text(fb, 14, 12, "Ch7: STFT Spectrogram & Denoiser", &Font20, p->text, p->topbar);
 
     /* Input badge */
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
-    fb_fill_rect(474, 8, 96, 28, in_col);
-    fb_draw_text(482, 14, st->active_linein ? "IN:LINE" : "IN: MIC", &Font16, p->pill_text, in_col);
+    fb_fill_rect(fb, 474, 8, 96, 28, in_col);
+    fb_draw_text(fb, 482, 14, st->active_linein ? "IN:LINE" : "IN: MIC", &Font16, p->pill_text, in_col);
 
     /* Denoise status badge */
     uint32_t dn_col = st->noise_learning ? p->pill_warn : (st->denoise_en ? p->pill_on : p->pill_idle);
     const char *dn_lbl = st->noise_learning ? "LEARN " : (st->denoise_en ? "DN:ON " : "DN:OFF");
-    fb_fill_rect(578, 8, 92, 28, dn_col);
-    fb_draw_text(590, 14, dn_lbl, &Font16, p->pill_text, dn_col);
+    fb_fill_rect(fb, 578, 8, 92, 28, dn_col);
+    fb_draw_text(fb, 590, 14, dn_lbl, &Font16, p->pill_text, dn_col);
 
     /* Freeze badge */
     uint32_t fr_col = st->frozen ? p->pill_off : p->pill_on;
-    fb_fill_rect(678, 8, 108, 28, fr_col);
+    fb_fill_rect(fb, 678, 8, 108, 28, fr_col);
     snprintf(buf, sizeof(buf), "%s", st->frozen ? " FROZEN " : "  LIVE  ");
-    fb_draw_text(686, 14, buf, &Font16, p->pill_text, fr_col);
+    fb_draw_text(fb, 686, 14, buf, &Font16, p->pill_text, fr_col);
 }
 
 static void draw_axes_and_colorbar(const spec_ui_state_t *st, float fs)
 {
     const theme_pal_t *p = get_pal(st->theme);
     const uint32_t *lut = (st->theme == SPEC_THEME_LIGHT) ? g_ui.lut_light : g_ui.lut_dark;
+    uint32_t *fb = g_ui.fb;
     const float f_nyq = fs * 0.5f;
     char buf[16];
 
     /* Clear left Y-axis margin & bottom X-axis margin & right colorbar margin */
-    fb_fill_rect(0, 46, PLOT_X0 - 1U, PLOT_Y1 - 46U + 24U, p->bg);
-    fb_fill_rect(0, PLOT_Y1 + 1U, SPEC_UI_W, BTN_Y0 - (PLOT_Y1 + 1U), p->bg);
-    fb_fill_rect(PLOT_X1 + 1U, 46, SPEC_UI_W - (PLOT_X1 + 1U), PLOT_Y1 - 46U + 10U, p->bg);
+    fb_fill_rect(fb, 0, 46, PLOT_X0 - 1U, PLOT_Y1 - 46U + 24U, p->bg);
+    fb_fill_rect(fb, 0, PLOT_Y1 + 1U, SPEC_UI_W, BTN_Y0 - (PLOT_Y1 + 1U), p->bg);
+    fb_fill_rect(fb, PLOT_X1 + 1U, 46, SPEC_UI_W - (PLOT_X1 + 1U), PLOT_Y1 - 46U + 10U, p->bg);
 
     /* Y-axis frequency labels */
     if (st->log_scale) {
@@ -264,25 +199,25 @@ static void draw_axes_and_colorbar(const spec_ui_state_t *st, float fs)
         for (uint32_t i = 0; i < 5U; i++) {
             float t = log10f(k_lf[i] / LOG_F_MIN) / log10f(f_nyq / LOG_F_MIN);
             uint16_t y = (uint16_t)(PLOT_Y1 - 1U - (uint16_t)(t * (float)(PLOT_H - 1U)));
-            fb_hline(PLOT_X0 - 4U, y, 4U, p->border);
-            fb_draw_text(6, (y > 6U) ? (y - 6U) : 0U, k_ll[i], &Font12, p->muted, p->bg);
+            fb_hline(fb, PLOT_X0 - 4U, y, 4U, p->border);
+            fb_draw_text(fb, 6, (y > 6U) ? (y - 6U) : 0U, k_ll[i], &Font12, p->muted, p->bg);
         }
     } else {
         for (uint32_t khz = 0; khz <= 10U; khz += 2U) {
             float t = ((float)khz * 1000.0f) / f_nyq;
             if (t > 1.0f) t = 1.0f;
             uint16_t y = (uint16_t)(PLOT_Y1 - 1U - (uint16_t)(t * (float)(PLOT_H - 1U)));
-            fb_hline(PLOT_X0 - 4U, y, 4U, p->border);
+            fb_hline(fb, PLOT_X0 - 4U, y, 4U, p->border);
             snprintf(buf, sizeof(buf), "%2lukHz", (unsigned long)khz);
-            fb_draw_text(4, (y > 6U) ? (y - 6U) : 0U, buf, &Font12, p->muted, p->bg);
+            fb_draw_text(fb, 4, (y > 6U) ? (y - 6U) : 0U, buf, &Font12, p->muted, p->bg);
         }
     }
 
     /* X-axis time span & info (1 column pushed every 2 hops = 512 samples -> ~8.0 s across 688 px) */
     float span_sec = ((float)(PLOT_W / COL_STEP_PX) * (float)(SPEC_HOP_SIZE * 2U)) / fs;
     snprintf(buf, sizeof(buf), "-%.1fs", (double)span_sec);
-    fb_draw_text(PLOT_X0, PLOT_Y1 + 6U, buf, &Font12, p->muted, p->bg);
-    fb_draw_text(PLOT_X1 - 28U, PLOT_Y1 + 6U, "0.0s", &Font12, p->muted, p->bg);
+    fb_draw_text(fb, PLOT_X0, PLOT_Y1 + 6U, buf, &Font12, p->muted, p->bg);
+    fb_draw_text(fb, PLOT_X1 - 28U, PLOT_Y1 + 6U, "0.0s", &Font12, p->muted, p->bg);
 
     char info[64];
     float df = fs / (float)st->fft_size;
@@ -290,24 +225,25 @@ static void draw_axes_and_colorbar(const spec_ui_state_t *st, float fs)
     snprintf(info, sizeof(info), "Hann N=%lu (%.1fms, df=%.1fHz)  Scale:%s",
              (unsigned long)st->fft_size, (double)win_ms, (double)df,
              st->log_scale ? "Log" : "Linear");
-    fb_draw_text(PLOT_X0 + 126U, PLOT_Y1 + 6U, info, &Font12, p->muted, p->bg);
+    fb_draw_text(fb, PLOT_X0 + 126U, PLOT_Y1 + 6U, info, &Font12, p->muted, p->bg);
 
     /* Right colorbar */
     for (uint16_t dy = 0; dy < PLOT_H; dy++) {
         uint32_t idx = 255U - (uint32_t)((dy * 255U) / (PLOT_H - 1U));
-        fb_hline(CBAR_X0, (uint16_t)(PLOT_Y0 + dy), CBAR_W, lut[idx]);
+        fb_hline(fb, CBAR_X0, (uint16_t)(PLOT_Y0 + dy), CBAR_W, lut[idx]);
     }
-    fb_draw_rect(CBAR_X0 - 1U, PLOT_Y0 - 1U, CBAR_W + 2U, PLOT_H + 2U, p->border);
-    fb_draw_text(CBAR_X0 - 6U, PLOT_Y0 - 12U, "-5dB", &Font12, p->muted, p->bg);
-    fb_draw_text(CBAR_X0 - 6U, PLOT_Y1 + 6U, "-85dB", &Font12, p->muted, p->bg);
+    fb_draw_rect(fb, CBAR_X0 - 1U, PLOT_Y0 - 1U, CBAR_W + 2U, PLOT_H + 2U, p->border);
+    fb_draw_text(fb, CBAR_X0 - 6U, PLOT_Y0 - 12U, "-5dB", &Font12, p->muted, p->bg);
+    fb_draw_text(fb, CBAR_X0 - 6U, PLOT_Y1 + 6U, "-85dB", &Font12, p->muted, p->bg);
 
     /* Plot border */
-    fb_draw_rect(PLOT_X0 - 1U, PLOT_Y0 - 1U, PLOT_W + 2U, PLOT_H + 2U, p->border);
+    fb_draw_rect(fb, PLOT_X0 - 1U, PLOT_Y0 - 1U, PLOT_W + 2U, PLOT_H + 2U, p->border);
 }
 
 static void draw_buttons(const spec_ui_state_t *st)
 {
     const theme_pal_t *p = get_pal(st->theme);
+    uint32_t *fb = g_ui.fb;
     char labels[BTN_COUNT][16];
     snprintf(labels[0], sizeof(labels[0]), "N:%lu", (unsigned long)st->fft_size);
     snprintf(labels[1], sizeof(labels[1]), "%s", st->log_scale ? "LOG 11k" : "LIN 11k");
@@ -324,11 +260,11 @@ static void draw_buttons(const spec_ui_state_t *st)
         if (i == 3U && st->noise_learning) { bg = p->pill_warn; fg = p->pill_text; }
         if (i == 4U && st->frozen) { bg = p->pill_off; fg = p->pill_text; }
 
-        fb_fill_rect(bx, BTN_Y0, BTN_W, BTN_H, bg);
-        fb_draw_rect(bx, BTN_Y0, BTN_W, BTN_H, p->border);
+        fb_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        fb_draw_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
         uint16_t len = (uint16_t)strlen(labels[i]);
         uint16_t tx = (uint16_t)(bx + (BTN_W - len * Font16.Width) / 2U);
-        fb_draw_text(tx, BTN_Y0 + 14U, labels[i], &Font16, fg, bg);
+        fb_draw_text(fb, tx, BTN_Y0 + 14U, labels[i], &Font16, fg, bg);
     }
 }
 
@@ -402,7 +338,7 @@ void spec_ui_clear_waterfall(const spec_ui_state_t *st)
 {
     if (!g_ui.ready) return;
     const theme_pal_t *p = get_pal(st->theme);
-    fb_fill_rect(PLOT_X0, PLOT_Y0, PLOT_W, PLOT_H, p->wf_bg);
+    fb_fill_rect(g_ui.fb, PLOT_X0, PLOT_Y0, PLOT_W, PLOT_H, p->wf_bg);
 }
 
 void spec_ui_redraw_chrome(const spec_ui_state_t *st, float fs)
@@ -410,8 +346,8 @@ void spec_ui_redraw_chrome(const spec_ui_state_t *st, float fs)
     if (!g_ui.ready) return;
     const theme_pal_t *p = get_pal(st->theme);
     /* Clear top & bottom margins without erasing waterfall contents */
-    fb_fill_rect(0, 45, SPEC_UI_W, PLOT_Y0 - 46U, p->bg);
-    fb_fill_rect(0, BTN_Y0 - 6U, SPEC_UI_W, SPEC_UI_H - (BTN_Y0 - 6U), p->bg);
+    fb_fill_rect(g_ui.fb, 0, 45, SPEC_UI_W, PLOT_Y0 - 46U, p->bg);
+    fb_fill_rect(g_ui.fb, 0, BTN_Y0 - 6U, SPEC_UI_W, SPEC_UI_H - (BTN_Y0 - 6U), p->bg);
     draw_topbar(st);
     draw_axes_and_colorbar(st, fs);
     draw_buttons(st);
