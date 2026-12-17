@@ -56,28 +56,50 @@ add_subdirectory(${CMSIS_DSP_DIR}/Source ${CMAKE_BINARY_DIR}/CMSIS-DSP)
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/app_pitch.c
+    Core/Src/pitch_engine.c
+    Core/Src/pitch_ui.c
 
-    # Extra HAL drivers required by F769I-DISCO Audio & SDRAM BSP
+    # Extra HAL drivers required by F769I-DISCO Audio, SDRAM & DSI LCD BSP
     Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_sai.c
     Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_dfsdm.c
     Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_sdram.c
     Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_ll_fmc.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_dma2d.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_dsi.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_ltdc.c
+    Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_ltdc_ex.c
 
-    # STM32F769I-Discovery BSP (Audio + WM8994 + SDRAM)
+    # STM32F769I-Discovery BSP (Audio + WM8994 + SDRAM + LCD + Touch)
     ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery.c
     ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery_audio.c
     ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery_sdram.c
+    ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery_lcd.c
+    ${BSP_DIR}/STM32F769I-Discovery/stm32f769i_discovery_ts.c
     ${BSP_DIR}/Components/wm8994/wm8994.c
+    ${BSP_DIR}/Components/otm8009a/otm8009a.c
+    ${BSP_DIR}/Components/nt35510/nt35510.c
+    ${BSP_DIR}/Components/ft6x06/ft6x06.c
 )
 
-# Keep UPOLA convolution loop optimized even under Debug preset
-set_source_files_properties(Core/Src/app_pitch.c PROPERTIES COMPILE_OPTIONS "-O2")
+# Keep pitch DSP and UI paths optimized even under Debug preset
+set_source_files_properties(
+    Core/Src/app_pitch.c
+    Core/Src/pitch_engine.c
+    Core/Src/pitch_ui.c
+    PROPERTIES COMPILE_OPTIONS "-O2"
+)
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+    ${CMAKE_SOURCE_DIR}/../common
     ${BSP_DIR}/STM32F769I-Discovery
     ${BSP_DIR}/Components/Common
     ${BSP_DIR}/Components/wm8994
+    ${BSP_DIR}/Components/otm8009a
+    ${BSP_DIR}/Components/nt35510
+    ${BSP_DIR}/Components/adv7533
+    ${BSP_DIR}/Components/ft6x06
+    ${BSP_DIR}/Fonts
 )
 
 # Add project symbols (macros)

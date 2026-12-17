@@ -21,7 +21,7 @@ STM32 hardware labs for Digital Signal Processing (DSP) and related embedded exp
 | [`dsp/ch06-fft-disco`](dsp/ch06-fft-disco/) | STM32F769I-DISCO | Ready | Chapter 6: Real-time 48 kHz windowed FFT spectrum analyzer (`N = 512..4096`, Rect/Hann/Hamming), parabolic peak interpolation tuner, THD estimator, dual dark/white-print LCD themes, and host WAV-to-PNG screenshot renderer. |
 | [`dsp/ch07-spectrogram-disco`](dsp/ch07-spectrogram-disco/) | STM32F769I-DISCO | Ready | Chapter 7: Real-time 22.05 kHz color STFT spectrogram waterfall (DMA2D scrolling, `N = 256..2048`, Linear/Log, dark/white-print themes), 512-pt WOLA spectral-subtraction denoiser, and host WAV-to-PNG renderer. |
 | [`dsp/ch08-sampling-disco`](dsp/ch08-sampling-disco/) | STM32F769I-DISCO | Starter | Chapter 8: Sampling, aliasing & quantization starter pre-wired with 48 kHz audio, SDRAM, 800×480 LCD + touch BSP, and CMSIS-DSP. |
-| [`dsp/ch09-pitch-disco`](dsp/ch09-pitch-disco/) | STM32F769I-DISCO | Starter | Chapter 9: 32 kHz real-time audio pass-through starter pre-wired for dual-read-pointer ring-buffer pitch shifting. |
+| [`dsp/ch09-pitch-disco`](dsp/ch09-pitch-disco/) | STM32F769I-DISCO | Ready | Chapter 9: Real-time 32 kHz dual-head WSOLA/OLA pitch shifter (`-12..+12` semitones), YIN CMNDF pitch detector, chromatic Auto-Tune & harmony modes, dual dark/white-print LCD UI, and host WAV/PNG simulator. |
 
 ## Repository Layout
 
@@ -52,6 +52,6 @@ cmake --build --preset Release
   ```bash
   python3 dsp/common/dump_fb.py screenshot.png
   ```
-- **Offline host rendering (Ch6 & Ch7)**: feed any `.wav` / `.flac` audio file into the exact same C DSP & UI code on Linux/macOS to generate dark or white-background print-ready PNGs (see `dsp/ch06-fft-disco/README.md` and `dsp/ch07-spectrogram-disco/README.md`).
+- **Offline host rendering (Ch6, Ch7 & Ch9)**: feed any `.wav` / `.flac` audio file into the exact same C DSP & UI code on Linux/macOS to generate dark or white-background print-ready PNGs (see per-lab `tools/render_wav.py`).
 
 See each lab's `README.md` for wiring, flashing, and testing instructions.

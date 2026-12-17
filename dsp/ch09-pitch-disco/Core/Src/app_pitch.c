@@ -1,9 +1,12 @@
 #include "app_pitch.h"
 
-#include "arm_math.h"
 #include "main.h"
+#include "pitch_engine.h"
+#include "pitch_ui.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_lcd.h"
+#include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
 #include <math.h>
@@ -57,6 +60,7 @@ static DMA_HandleTypeDef g_hdma_sai_rx;
 static float g_in_buf[BLOCK_SIZE];
 static float g_out_buf[BLOCK_SIZE];
 static float g_line_buf[BLOCK_SIZE];
+static pitch_engine_t g_pitch;
 
 /* 1-pole DC blocker states for PDM mic and Line-In */
 static float g_dc_x1 = 0.0f;
@@ -69,6 +73,8 @@ static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_monitor_on = 1;
+static uint8_t              g_frozen = 0;
+static fb_theme_t           g_theme = FB_THEME_DARK;
 static input_sel_t          g_input_sel = INPUT_AUTO;
 static uint8_t              g_active_linein = 0;
 static uint8_t              g_input_changed = 0;
@@ -274,11 +280,10 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
         g_last_peak = mic_peak;
     }
 
-    /* TODO: Replace pass-through with dual-read-pointer ring-buffer pitch shifter
-     * (Fairbanks rotating-head principle / hearing-aid frequency lowering, Chapter 9.4) */
-    memcpy(g_out_buf, g_in_buf, BLOCK_SIZE * sizeof(float));
+    /* 1. Real-time pitch shift + YIN pitch detection + Auto-Tune */
+    pitch_engine_process_block(&g_pitch, g_in_buf, g_out_buf);
 
-    /* 2. Headphone monitor pass-through */
+    /* 2. Headphone output (soft-clipped to 16-bit PCM) */
     if (g_monitor_on) {
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
             int32_t s = __SSAT((int32_t)(g_out_buf[i] * 32767.0f), 16);
@@ -293,21 +298,27 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
     g_last_cycles = dwt_cycles() - t0;
 }
 
-/* ---------- Console helpers ---------- */
+/* ---------- Console & UI helpers ---------- */
+
+static float get_cpu_pct(void)
+{
+    /* Budget per 256-sample block at 32000 Hz @ 216 MHz = 1,728,000 cycles (8.00 ms) */
+    return 100.0f * (float)g_last_cycles / 1728000.0f;
+}
 
 static void print_status(void)
 {
-    /* Budget per 256-sample block at 32000 Hz @ 216 MHz = 1,728,000 cycles (8.00 ms) */
-    const uint32_t budget = 1728000UL;
-    uint32_t pct_x100 = (uint32_t)(((uint64_t)g_last_cycles * 10000ULL) / budget);
     uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    printf("[PITCH] mon=%u in=%s v=%u cyc=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
-           (unsigned)g_monitor_on,
+    printf("[PITCH] mode=%s semi=%+ld %s in=%s f0=%.1fHz(%s%+ldc)->%s cpu=%.1f%% pk=%lu%% ovr=%lu\n",
+           k_pitch_mode_short[g_pitch.mode],
+           (long)g_pitch.semitones,
+           g_pitch.use_wsola ? "WSOLA" : "OLA",
            g_active_linein ? "LINE" : "MIC",
-           (unsigned)g_volume,
-           (unsigned long)g_last_cycles,
-           (unsigned long)(pct_x100 / 100U),
-           (unsigned long)(pct_x100 % 100U),
+           (double)g_pitch.in_f0_hz,
+           g_pitch.in_note,
+           (long)g_pitch.in_cents,
+           g_pitch.out_note,
+           (double)get_cpu_pct(),
            (unsigned long)peak_pct,
            (unsigned long)g_overruns);
 }
@@ -315,23 +326,64 @@ static void print_status(void)
 static void toggle_monitor(void)
 {
     g_monitor_on = !g_monitor_on;
-    if (g_monitor_on) {
-        BSP_LED_On(LED_GREEN);
-    } else {
-        BSP_LED_Off(LED_GREEN);
-    }
+    if (g_monitor_on) BSP_LED_On(LED_GREEN); else BSP_LED_Off(LED_GREEN);
     printf("[MON] headphone monitor %s\n", g_monitor_on ? "ON" : "MUTED");
+}
+
+static void handle_ui_event(pitch_ui_evt_t evt)
+{
+    if (evt == PITCH_UI_EVT_CYCLE_MODE) {
+        pitch_mode_t next = (pitch_mode_t)((g_pitch.mode + 1U) % PITCH_MODE_COUNT);
+        pitch_engine_set_mode(&g_pitch, next);
+        printf("[MODE] %s\n", k_pitch_mode_names[g_pitch.mode]);
+        print_status();
+    } else if (evt == PITCH_UI_EVT_SEMI_DOWN) {
+        pitch_engine_set_semitones(&g_pitch, g_pitch.semitones - 1);
+        print_status();
+    } else if (evt == PITCH_UI_EVT_SEMI_UP) {
+        pitch_engine_set_semitones(&g_pitch, g_pitch.semitones + 1);
+        print_status();
+    } else if (evt == PITCH_UI_EVT_TOGGLE_WSOLA) {
+        pitch_engine_set_wsola(&g_pitch, !g_pitch.use_wsola);
+        printf("[ALGO] %s\n", g_pitch.use_wsola ? "WSOLA (phase-aligned)" : "OLA (naive Fairbanks)");
+        print_status();
+    } else if (evt == PITCH_UI_EVT_TOGGLE_FREEZE) {
+        g_frozen = !g_frozen;
+        print_status();
+    } else if (evt == PITCH_UI_EVT_TOGGLE_THEME) {
+        g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+        printf("[THEME] %s\n", (g_theme == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
+    }
 }
 
 static void print_help(void)
 {
-    printf("Controls (USART1 115200 8N1 or blue USER button):\n");
-    printf("  m   : Toggle headphone monitor pass-through (current: %s)\n",
-           g_monitor_on ? "ON" : "MUTED");
-    printf("  i   : Cycle input source (Auto / Mic / Line-In)\n");
-    printf("  +/- : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
-    printf("  p   : Print CPU load & input peak\n");
-    printf("  h   : Show this help\n\n");
+    printf("Controls (USART1 115200 8N1, touchscreen, or blue USER button):\n");
+    printf("  0-3 : select mode (0=BYPASS, 1=SHIFT, 2=AUTOTUNE, 3=HARMONY; USER btn cycles)\n");
+    printf("  [/] : manual pitch shift -1 / +1 semitone (-12..+12, current: %+ld)\n",
+           (long)g_pitch.semitones);
+    printf("  w   : toggle WSOLA phase alignment vs naive Fairbanks OLA\n");
+    printf("  f   : freeze / resume LCD display\n");
+    printf("  t   : toggle color theme (DARK / white print-ready LIGHT)\n");
+    printf("  m   : mute / unmute headphone monitor\n");
+    printf("  i   : cycle input source (Auto / Mic / Line-In)\n");
+    printf("  +/- : headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
+    printf("  p   : print pitch & CPU status\n");
+    printf("  h   : show this help\n\n");
+}
+
+static pitch_ui_state_t make_ui_state(void)
+{
+    pitch_ui_state_t st = {
+        .active_linein = g_active_linein,
+        .frozen = g_frozen,
+        .theme = g_theme,
+        .mode = g_pitch.mode,
+        .semitones = g_pitch.semitones,
+        .use_wsola = g_pitch.use_wsola,
+        .cpu_pct = get_cpu_pct()
+    };
+    return st;
 }
 
 /* ---------- Public entry points ---------- */
@@ -343,9 +395,22 @@ void app_pitch_init(void)
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
-    printf("\n\n=== STM32F769I-DISCO Chapter 9 Real-Time Pitch Shift Starter (32 kHz Skeleton) ===\n");
-    printf("fs=32000 Hz, B=%u (8.00 ms)\n", (unsigned)BLOCK_SIZE);
+    printf("\n\n=== STM32F769I-DISCO Chapter 9: Real-Time Pitch Shift & Auto-Tune ===\n");
+    printf("fs=32000 Hz, B=%u (8.00 ms), WSOLA/OLA Dual-Head + YIN Pitch Detector\n",
+           (unsigned)BLOCK_SIZE);
     printf("PLEASE WEAR HEADPHONES (3.5 mm jack) or press 'm' to mute monitor!\n");
+
+    if (BSP_SDRAM_Init() != SDRAM_OK) {
+        printf("ERROR: BSP_SDRAM_Init failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+
+    pitch_engine_init(&g_pitch, (float)AUDIO_FS);
+    pitch_ui_state_t st = make_ui_state();
+    if (!pitch_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_pitch, &st)) {
+        printf("WARNING: LCD init failed, continuing with UART-only control.\n");
+    }
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
@@ -395,6 +460,7 @@ void app_pitch_loop(void)
 {
     static uint8_t  prev_btn = 0;
     static uint32_t last_btn_tick = 0;
+    static uint32_t last_ui_tick = 0;
     static uint32_t last_stat_tick = 0;
 
     buf_state_t state = g_rec_state;
@@ -414,15 +480,25 @@ void app_pitch_loop(void)
 
     uint32_t now = HAL_GetTick();
 
-    /* Non-blocking blue USER button debounce */
+    /* Non-blocking blue USER button cycles pitch mode */
     uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
     if (btn && !prev_btn && (now - last_btn_tick >= 150U)) {
         last_btn_tick = now;
-        toggle_monitor();
+        handle_ui_event(PITCH_UI_EVT_CYCLE_MODE);
     }
     prev_btn = btn;
 
-    /* Periodic status print every 3 seconds (or immediately on auto input switch) */
+    /* Refresh LCD & poll touchscreen at ~15 Hz */
+    if (now - last_ui_tick >= 65U) {
+        last_ui_tick = now;
+        pitch_ui_evt_t evt = pitch_ui_poll_touch(now);
+        if (evt != PITCH_UI_EVT_NONE) {
+            handle_ui_event(evt);
+        }
+        pitch_ui_state_t st = make_ui_state();
+        pitch_ui_update(&g_pitch, &st);
+    }
+
     if (g_input_changed) {
         g_input_changed = 0;
         printf("[INPUT] active=%s (%s)\n",
@@ -437,7 +513,21 @@ void app_pitch_loop(void)
     /* Non-blocking single-char serial command poll */
     uint8_t ch = 0;
     if (HAL_UART_Receive(&huart1, &ch, 1, 0) == HAL_OK) {
-        if (ch == 'm' || ch == 'M') {
+        if (ch >= '0' && ch <= '3') {
+            pitch_engine_set_mode(&g_pitch, (pitch_mode_t)(ch - '0'));
+            printf("[MODE] %s\n", k_pitch_mode_names[g_pitch.mode]);
+            print_status();
+        } else if (ch == '[') {
+            handle_ui_event(PITCH_UI_EVT_SEMI_DOWN);
+        } else if (ch == ']') {
+            handle_ui_event(PITCH_UI_EVT_SEMI_UP);
+        } else if (ch == 'w' || ch == 'W') {
+            handle_ui_event(PITCH_UI_EVT_TOGGLE_WSOLA);
+        } else if (ch == 'f' || ch == 'F') {
+            handle_ui_event(PITCH_UI_EVT_TOGGLE_FREEZE);
+        } else if (ch == 't' || ch == 'T') {
+            handle_ui_event(PITCH_UI_EVT_TOGGLE_THEME);
+        } else if (ch == 'm' || ch == 'M') {
             toggle_monitor();
         } else if (ch == 'i' || ch == 'I') {
             g_input_sel = (input_sel_t)((g_input_sel + 1) % INPUT_SEL_COUNT);
