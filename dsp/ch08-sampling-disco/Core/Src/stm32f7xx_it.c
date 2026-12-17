@@ -22,6 +22,7 @@
 #include "stm32f7xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "app_sampling.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -214,5 +215,15 @@ void DMA2_Stream5_IRQHandler(void)
 void DMA2_Stream1_IRQHandler(void)
 {
   HAL_DMA_IRQHandler(haudio_out_sai.hdmatx);
+}
+
+void DMA1_Stream5_IRQHandler(void)
+{
+  app_sampling_dac_dma_irq();
+}
+
+void ADC_IRQHandler(void)
+{
+  app_sampling_adc_irq();
 }
 /* USER CODE END 1 */

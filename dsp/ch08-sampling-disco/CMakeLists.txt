@@ -56,6 +56,8 @@ add_subdirectory(${CMSIS_DSP_DIR}/Source ${CMAKE_BINARY_DIR}/CMSIS-DSP)
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/app_sampling.c
+    Core/Src/samp_engine.c
+    Core/Src/samp_ui.c
 
     # Extra HAL drivers required by F769I-DISCO Audio, SDRAM & DSI LCD BSP
     Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_sai.c
@@ -82,11 +84,14 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 # Keep FFT and UI paths optimized even under Debug preset
 set_source_files_properties(
     Core/Src/app_sampling.c
+    Core/Src/samp_engine.c
+    Core/Src/samp_ui.c
     PROPERTIES COMPILE_OPTIONS "-O2"
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+    ${CMAKE_SOURCE_DIR}/../common
     ${BSP_DIR}/STM32F769I-Discovery
     ${BSP_DIR}/Components/Common
     ${BSP_DIR}/Components/wm8994

@@ -1,9 +1,12 @@
 #include "app_sampling.h"
+#include "samp_engine.h"
+#include "samp_ui.h"
 
 #include "arm_math.h"
 #include "main.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_lcd.h"
 #include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
@@ -11,13 +14,21 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 48 kHz audio starter for Chapter 8 (Aliasing, (-1)^n inversion, 4-6 bit quantization/dither/shaping) */
+/* 48 kHz audio + 180 kHz DAC1 (PA4) -> 8 kHz ADC1 (PA6) physical aliasing */
 #define AUDIO_FS                BSP_AUDIO_FREQUENCY_48K
 #define AUDIO_CHANNELS          2U
-#define BLOCK_SIZE              256U
+#define BLOCK_SIZE              SAMP_AUDIO_BLOCK    /* 256 samples = 5.33 ms @ 48 kHz */
 #define HALF_STEREO_LEN         (BLOCK_SIZE * AUDIO_CHANNELS)
 #define FULL_STEREO_LEN         (HALF_STEREO_LEN * 2U)
 #define SCRATCH_BUFF_SIZE       512U
+
+#define DAC_FS_HZ               180000.0f
+#define DAC_HALF_LEN            256U
+#define DAC_BUF_LEN             (DAC_HALF_LEN * 2U)
+#define DAC_LUT_N               1024U
+
+#define UI_REFRESH_MS           66U     /* ~15 Hz display + sweep update */
+#define STATUS_PRINT_MS         2000U
 
 typedef enum {
     BUF_NONE = 0,
@@ -38,6 +49,7 @@ typedef enum {
 
 extern SAI_HandleTypeDef haudio_in_sai;
 
+/* Audio DMA buffers */
 static int32_t  g_scratch[SCRATCH_BUFF_SIZE];
 static uint16_t g_rec_buf[FULL_STEREO_LEN];
 static uint16_t g_linein_buf[FULL_STEREO_LEN];
@@ -46,6 +58,7 @@ static DMA_HandleTypeDef g_hdma_sai_rx;
 
 static float g_in_buf[BLOCK_SIZE];
 static float g_line_buf[BLOCK_SIZE];
+static float g_out_buf[BLOCK_SIZE];
 static float g_dc_x1 = 0.0f, g_dc_y1 = 0.0f;
 static float g_line_dc_x1 = 0.0f, g_line_dc_y1 = 0.0f;
 
@@ -57,6 +70,30 @@ static uint8_t              g_active_linein = 0;
 static uint32_t             g_line_on_cnt = 0;
 static uint32_t             g_line_off_cnt = 0;
 static uint8_t              g_volume = 60;
+static uint8_t              g_muted = 0;
+static uint8_t              g_frozen = 0;
+static fb_theme_t           g_theme = FB_THEME_DARK;
+
+/* 8A physical DAC1 (PA4) -> ADC1 (PA6) buffers */
+static uint16_t          g_dac_buf[DAC_BUF_LEN];
+static float             g_sine_lut[DAC_LUT_N];
+static uint32_t          g_dac_phase = 0;
+static volatile uint32_t g_dac_phase_inc = 0;
+
+static volatile float    g_adc_ring[SAMP_ALIAS_FFT_N];
+static volatile uint32_t g_adc_wr = 0;
+static float             g_adc_snap[SAMP_ALIAS_FFT_N];
+
+/* Portable DSP engine */
+static samp_engine_t g_samp;
+
+/* UI + button + telemetry state */
+static uint8_t  g_lcd_ok = 0;
+static uint32_t g_last_ui_ms = 0;
+static uint32_t g_last_status_ms = 0;
+static uint32_t g_last_btn_ms = 0;
+static uint8_t  g_btn_prev = 0;
+static uint32_t g_last_cycles = 0;
 
 int __io_putchar(int ch)
 {
@@ -67,6 +104,14 @@ int __io_putchar(int ch)
     }
     HAL_UART_Transmit(&huart1, &c, 1, 10);
     return ch;
+}
+
+static void dwt_cycle_counter_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->LAR = 0xC5ACCE55U;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
 void BSP_AUDIO_IN_HalfTransfer_CallBack(void)
@@ -83,6 +128,142 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
 
 void BSP_AUDIO_IN_Error_CallBack(void)  { BSP_LED_On(LED_RED); }
 void BSP_AUDIO_OUT_Error_CallBack(void) { BSP_LED_On(LED_RED); }
+
+/* ---- 8A Bare-Metal DAC1 (PA4 @ 180 kHz) + ADC1 (PA6 @ 8 kHz) ---- */
+
+static inline void dac_update_phase_inc(float freq_hz)
+{
+    double inc = ((double)freq_hz / (double)DAC_FS_HZ) * 4294967296.0;
+    g_dac_phase_inc = (uint32_t)inc;
+}
+
+static void dac_fill_half(uint16_t *dst)
+{
+    uint32_t ph = g_dac_phase;
+    uint32_t inc = g_dac_phase_inc;
+
+    for (uint32_t i = 0; i < DAC_HALF_LEN; i++) {
+        uint32_t idx = ph >> 22;
+        uint32_t next = (idx + 1U) & (DAC_LUT_N - 1U);
+        float frac = (float)((ph >> 12) & 0x3FFU) * (1.0f / 1024.0f);
+        float s = g_sine_lut[idx] + frac * (g_sine_lut[next] - g_sine_lut[idx]);
+        int32_t code = 2048 + (int32_t)(1400.0f * s);
+        if (code < 0) code = 0;
+        if (code > 4095) code = 4095;
+        dst[i] = (uint16_t)code;
+        ph += inc;
+    }
+    g_dac_phase = ph;
+}
+
+void app_sampling_dac_dma_irq(void)
+{
+    uint32_t hisr = DMA1->HISR;
+    if (hisr & DMA_HISR_HTIF5) {
+        DMA1->HIFCR = DMA_HIFCR_CHTIF5;
+        dac_fill_half(&g_dac_buf[0]);
+    }
+    if (hisr & DMA_HISR_TCIF5) {
+        DMA1->HIFCR = DMA_HIFCR_CTCIF5;
+        dac_fill_half(&g_dac_buf[DAC_HALF_LEN]);
+    }
+    if (hisr & (DMA_HISR_TEIF5 | DMA_HISR_DMEIF5 | DMA_HISR_FEIF5)) {
+        DMA1->HIFCR = DMA_HIFCR_CTEIF5 | DMA_HIFCR_CDMEIF5 | DMA_HIFCR_CFEIF5;
+    }
+}
+
+void app_sampling_adc_irq(void)
+{
+    uint32_t sr = ADC1->SR;
+    if (sr & ADC_SR_EOC) {
+        uint16_t raw = (uint16_t)ADC1->DR;
+        uint32_t idx = g_adc_wr & (SAMP_ALIAS_FFT_N - 1U);
+        g_adc_ring[idx] = ((float)raw * (1.0f / 2048.0f)) - 1.0f;
+        g_adc_wr++;
+    }
+    if (sr & ADC_SR_OVR) {
+        ADC1->SR &= ~ADC_SR_OVR;
+    }
+}
+
+static void hw_dac_adc_init(void)
+{
+    for (uint32_t i = 0; i < DAC_LUT_N; i++) {
+        g_sine_lut[i] = sinf(2.0f * 3.14159265358979323846f * (float)i / (float)DAC_LUT_N);
+    }
+    dac_update_phase_inc(g_samp.dac_freq_hz);
+    dac_fill_half(&g_dac_buf[0]);
+    dac_fill_half(&g_dac_buf[DAC_HALF_LEN]);
+
+    /* Enable peripheral clocks: GPIOA, DMA1, DAC, TIM6, TIM2, ADC1 */
+    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_DMA1EN;
+    RCC->APB1ENR |= RCC_APB1ENR_DACEN | RCC_APB1ENR_TIM6EN | RCC_APB1ENR_TIM2EN;
+    RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
+    (void)RCC->APB2ENR;
+
+    /* PA4 (CN14 A1 = DAC_OUT1) & PA6 (CN14 A0 = ADC1_IN6) -> Analog, no pull */
+    GPIOA->MODER |= (3U << (4U * 2U)) | (3U << (6U * 2U));
+    GPIOA->PUPDR &= ~((3U << (4U * 2U)) | (3U << (6U * 2U)));
+
+    /* ---- DAC1 on PA4 via DMA1_Stream5 (Ch7) + TIM6 @ 180 kHz ---- */
+    DMA1_Stream5->CR &= ~DMA_SxCR_EN;
+    while (DMA1_Stream5->CR & DMA_SxCR_EN) { }
+    DMA1->HIFCR = DMA_HIFCR_CTCIF5 | DMA_HIFCR_CHTIF5 |
+                  DMA_HIFCR_CTEIF5 | DMA_HIFCR_CDMEIF5 | DMA_HIFCR_CFEIF5;
+
+    DMA1_Stream5->PAR  = (uint32_t)&DAC->DHR12R1;
+    DMA1_Stream5->M0AR = (uint32_t)g_dac_buf;
+    DMA1_Stream5->NDTR = DAC_BUF_LEN;
+    DMA1_Stream5->CR   = (7U << DMA_SxCR_CHSEL_Pos) |
+                         DMA_SxCR_DIR_0 |       /* Mem -> Periph */
+                         DMA_SxCR_CIRC |
+                         DMA_SxCR_MINC |
+                         DMA_SxCR_PSIZE_0 |     /* 16-bit */
+                         DMA_SxCR_MSIZE_0 |     /* 16-bit */
+                         DMA_SxCR_HTIE |
+                         DMA_SxCR_TCIE;
+    DMA1_Stream5->FCR  = 0U;
+
+    HAL_NVIC_SetPriority(DMA1_Stream5_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(DMA1_Stream5_IRQn);
+    DMA1_Stream5->CR |= DMA_SxCR_EN;
+
+    /* DAC CH1 enabled, output buffer ON (BOFF1=0), TIM6_TRGO (TSEL1=000), DMA enabled */
+    DAC->CR = DAC_CR_EN1 | DAC_CR_TEN1 | DAC_CR_DMAEN1;
+
+    /* TIM6: APB1 timer clk = 108 MHz -> PSC=0, ARR=599 => exact 180,000 Hz */
+    TIM6->CR1 = 0U;
+    TIM6->PSC = 0U;
+    TIM6->ARR = 599U;
+    TIM6->CR2 = TIM_CR2_MMS_1;      /* Update -> TRGO */
+    TIM6->EGR = TIM_EGR_UG;
+    TIM6->CR1 = TIM_CR1_CEN;
+
+    /* ---- ADC1 on PA6 (IN6) triggered by TIM2_TRGO @ exact 8,000 Hz ---- */
+    ADC->CCR = ADC_CCR_ADCPRE_0;    /* ADCCLK = PCLK2/4 = 27 MHz (<= 36 MHz) */
+    ADC1->CR1 = ADC_CR1_EOCIE;
+    ADC1->SMPR2 = (3U << 18U);      /* Ch6 sample time = 56 cycles */
+    ADC1->SQR1 = 0U;                /* 1 conversion */
+    ADC1->SQR3 = 6U;                /* Channel 6 = PA6 */
+    ADC1->SR = 0U;
+    /* EXTSEL = 0b1011 = TIM2_TRGO on STM32F7, EXTEN = 01 rising edge */
+    ADC1->CR2 = ADC_CR2_ADON |
+                ADC_CR2_EXTEN_0 |
+                ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_1 | ADC_CR2_EXTSEL_0;
+
+    HAL_NVIC_SetPriority(ADC_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(ADC_IRQn);
+
+    /* TIM2: APB1 timer clk = 108 MHz -> PSC=0, ARR=13499 => exact 8,000 Hz */
+    TIM2->CR1 = 0U;
+    TIM2->PSC = 0U;
+    TIM2->ARR = 13499U;
+    TIM2->CR2 = TIM_CR2_MMS_1;      /* Update -> TRGO */
+    TIM2->EGR = TIM_EGR_UG;
+    TIM2->CR1 = TIM_CR1_CEN;
+}
+
+/* ---- 48 kHz Line-In SAI1_Block_B setup ---- */
 
 static void linein_sai_init(void)
 {
@@ -149,8 +330,178 @@ static void linein_sai_init(void)
     __HAL_SAI_ENABLE(&haudio_in_sai);
 }
 
+static samp_ui_state_t make_ui_state(void)
+{
+    samp_ui_state_t st;
+    st.active_linein = g_active_linein;
+    st.input_sel     = (uint8_t)g_input_sel;
+    st.muted         = g_muted;
+    st.frozen        = g_frozen;
+    st.theme         = g_theme;
+    st.mode          = g_samp.mode;
+    st.bits          = g_samp.bits;
+    st.auto_sweep    = g_samp.auto_sweep;
+    st.hw_jumper_ok  = g_samp.hw_jumper_ok;
+    return st;
+}
+
+static void print_help(void)
+{
+    printf("\n--- Ch8 Sampling, Aliasing & Quantization CLI ---\n");
+    printf("  0..4 : Mode (0=ALIAS 8A, 1=INVERT, 2=QUANT, 3=DITHER, 4=NSHAPE)\n");
+    printf("  [ / ]: 8A DAC frequency -500 Hz / +500 Hz (500..11500 Hz)\n");
+    printf("  s    : Toggle 8A auto-sweep\n");
+    printf("  b    : Cycle 8B quantizer bits (4 / 5 / 6 bit)\n");
+    printf("  i    : Cycle audio input (AUTO / MIC / LINE)\n");
+    printf("  m    : Toggle headphone monitor mute\n");
+    printf("  f    : Freeze / resume display\n");
+    printf("  t    : Toggle DARK / LIGHT (white print) theme\n");
+    printf("  + / -: Headphone volume +/-5\n");
+    printf("  p    : Print status\n");
+    printf("  h    : Help\n");
+}
+
+static void print_status(void)
+{
+    float budget = (float)SystemCoreClock * ((float)BLOCK_SIZE / SAMP_AUDIO_FS);
+    float cpu_pct = (budget > 0.0f) ? (100.0f * (float)g_last_cycles / budget) : 0.0f;
+    if (g_samp.mode == SAMP_MODE_ALIAS) {
+        printf("[SAMP] 8A ALIAS (%s) | fin=%.0f Hz -> theory=%.0f Hz, meas=%.1f Hz (%.1f dB) | sweep=%u | ovr=%lu\n",
+               g_samp.hw_jumper_ok ? "HW PA4->PA6" : "SIM",
+               (double)g_samp.dac_freq_hz,
+               (double)g_samp.alias_theory_hz,
+               (double)g_samp.alias_meas_hz,
+               (double)g_samp.alias_peak_db,
+               (unsigned)g_samp.auto_sweep,
+               (unsigned long)g_overruns);
+    } else {
+        printf("[SAMP] 8B %s | bits=%u | in=%s | vol=%u%s | cpu=%.1f%% | ovr=%lu\n",
+               k_samp_mode_names[g_samp.mode],
+               (unsigned)g_samp.bits,
+               g_active_linein ? "LINE" : "MIC",
+               (unsigned)g_volume,
+               g_muted ? "(MUTE)" : "",
+               (double)cpu_pct,
+               (unsigned long)g_overruns);
+    }
+}
+
+static void handle_ui_event(samp_ui_evt_t evt)
+{
+    switch (evt) {
+    case SAMP_UI_EVT_CYCLE_MODE:
+        samp_engine_set_mode(&g_samp, (samp_mode_t)((g_samp.mode + 1U) % SAMP_MODE_COUNT));
+        print_status();
+        break;
+    case SAMP_UI_EVT_BTN1:
+        if (g_samp.mode == SAMP_MODE_ALIAS) {
+            g_samp.auto_sweep = 0U;
+            samp_engine_set_dac_freq(&g_samp, g_samp.dac_freq_hz - 500.0f);
+            dac_update_phase_inc(g_samp.dac_freq_hz);
+        } else {
+            samp_engine_cycle_bits(&g_samp);
+        }
+        print_status();
+        break;
+    case SAMP_UI_EVT_BTN2:
+        if (g_samp.mode == SAMP_MODE_ALIAS) {
+            g_samp.auto_sweep = 0U;
+            samp_engine_set_dac_freq(&g_samp, g_samp.dac_freq_hz + 500.0f);
+            dac_update_phase_inc(g_samp.dac_freq_hz);
+        } else {
+            g_input_sel = (input_sel_t)((g_input_sel + 1U) % INPUT_SEL_COUNT);
+        }
+        print_status();
+        break;
+    case SAMP_UI_EVT_BTN3:
+        if (g_samp.mode == SAMP_MODE_ALIAS) {
+            g_samp.auto_sweep ^= 1U;
+        } else {
+            g_muted ^= 1U;
+        }
+        print_status();
+        break;
+    case SAMP_UI_EVT_TOGGLE_FREEZE:
+        g_frozen ^= 1U;
+        break;
+    case SAMP_UI_EVT_TOGGLE_THEME:
+        g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+        break;
+    default:
+        break;
+    }
+}
+
+static void poll_uart_cli(void)
+{
+    uint8_t ch = 0;
+    if (HAL_UART_Receive(&huart1, &ch, 1, 0) != HAL_OK) {
+        return;
+    }
+
+    switch (ch) {
+    case '0': case '1': case '2': case '3': case '4':
+        samp_engine_set_mode(&g_samp, (samp_mode_t)(ch - '0'));
+        print_status();
+        break;
+    case '[':
+        g_samp.auto_sweep = 0U;
+        samp_engine_set_dac_freq(&g_samp, g_samp.dac_freq_hz - 500.0f);
+        dac_update_phase_inc(g_samp.dac_freq_hz);
+        print_status();
+        break;
+    case ']':
+        g_samp.auto_sweep = 0U;
+        samp_engine_set_dac_freq(&g_samp, g_samp.dac_freq_hz + 500.0f);
+        dac_update_phase_inc(g_samp.dac_freq_hz);
+        print_status();
+        break;
+    case 's': case 'S':
+        g_samp.auto_sweep ^= 1U;
+        print_status();
+        break;
+    case 'b': case 'B':
+        samp_engine_cycle_bits(&g_samp);
+        print_status();
+        break;
+    case 'i': case 'I':
+        g_input_sel = (input_sel_t)((g_input_sel + 1U) % INPUT_SEL_COUNT);
+        print_status();
+        break;
+    case 'm': case 'M':
+        g_muted ^= 1U;
+        print_status();
+        break;
+    case 'f': case 'F':
+        g_frozen ^= 1U;
+        break;
+    case 't': case 'T':
+        g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+        break;
+    case '+': case '=':
+        if (g_volume <= 90U) g_volume = (uint8_t)(g_volume + 5U);
+        BSP_AUDIO_OUT_SetVolume(g_volume);
+        print_status();
+        break;
+    case '-': case '_':
+        if (g_volume >= 10U) g_volume = (uint8_t)(g_volume - 5U);
+        BSP_AUDIO_OUT_SetVolume(g_volume);
+        print_status();
+        break;
+    case 'p': case 'P':
+        print_status();
+        break;
+    case 'h': case 'H': case '?':
+        print_help();
+        break;
+    default:
+        break;
+    }
+}
+
 static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo)
 {
+    uint32_t t0 = DWT->CYCCNT;
     float line_peak = 0.0f;
     const uint16_t *line_stereo =
         (__HAL_DMA_GET_COUNTER(&g_hdma_sai_rx) > HALF_STEREO_LEN)
@@ -195,17 +546,17 @@ static void process_audio_block(const uint16_t *mic_stereo, uint16_t *out_stereo
         }
     }
 
-    /* TODO (8A): Single-board CN14 A1(PA4 DAC_OUT1) -> A0(PA6 ADC1_IN6) physical aliasing demo.
-     * TODO (8B): (-1)^n spectrum inversion + 4-6 bit real-time quantizer with None / TPDF dither /
-     *            1st-order error-feedback noise shaping.
-     */
+    samp_engine_process_audio(&g_samp, g_in_buf, g_out_buf);
 
     for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
-        int32_t s = __SSAT((int32_t)(g_in_buf[i] * 32767.0f), 16);
+        float v = g_muted ? 0.0f : g_out_buf[i];
+        int32_t s = __SSAT((int32_t)(v * 32767.0f), 16);
         uint16_t u = (uint16_t)(int16_t)s;
         out_stereo[2U * i]      = u;
         out_stereo[2U * i + 1U] = u;
     }
+
+    g_last_cycles = DWT->CYCCNT - t0;
 }
 
 void app_sampling_init(void)
@@ -213,12 +564,22 @@ void app_sampling_init(void)
     BSP_LED_Init(LED_GREEN);
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
+    dwt_cycle_counter_init();
 
-    printf("\n\n=== STM32F769I-DISCO Chapter 8: Sampling & Quantization Starter ===\n");
-    printf("fs=48000 Hz, B=%u (5.33 ms), pass-through ready for Ch8 aliasing/dither/shaping\n",
-           (unsigned)BLOCK_SIZE);
+    printf("\n\n=== STM32F769I-DISCO Chapter 8: Sampling, Aliasing & Quantization ===\n");
+    printf("8A: Connect CN14 A1 (PA4 DAC1 @ 180kHz) <-> A0 (PA6 ADC1 @ 8kHz), or run SIM fallback\n");
+    printf("8B: 48 kHz real-time (-1)^m inversion, 4-6 bit truncation, TPDF dither & noise shaping\n");
+    print_help();
 
     if (BSP_SDRAM_Init() != SDRAM_OK) Error_Handler();
+
+    samp_engine_init(&g_samp);
+    hw_dac_adc_init();
+
+    /* Initial display frame before starting audio */
+    samp_engine_analyze_alias(&g_samp, NULL);
+    samp_ui_state_t st = make_ui_state();
+    g_lcd_ok = samp_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_samp, &st);
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
@@ -241,11 +602,14 @@ void app_sampling_init(void)
     BSP_LED_On(LED_GREEN);
     g_overruns = 0;
     g_rec_state = BUF_NONE;
+    g_last_ui_ms = HAL_GetTick();
+    g_last_status_ms = g_last_ui_ms;
     if (BSP_AUDIO_IN_Record(g_rec_buf, FULL_STEREO_LEN) != AUDIO_OK) Error_Handler();
 }
 
 void app_sampling_loop(void)
 {
+    /* 1. Highest priority: service 48 kHz audio DMA ping-pong blocks */
     buf_state_t state = g_rec_state;
     if (state != BUF_NONE) {
         g_rec_state = BUF_NONE;
@@ -258,5 +622,56 @@ void app_sampling_loop(void)
         } else {
             process_audio_block(&g_rec_buf[HALF_STEREO_LEN], &g_play_buf[HALF_STEREO_LEN]);
         }
+    }
+
+    /* 2. UART CLI + Blue USER button */
+    poll_uart_cli();
+
+    uint32_t now = HAL_GetTick();
+    uint8_t btn = (uint8_t)BSP_PB_GetState(BUTTON_WAKEUP);
+    if (btn && !g_btn_prev && (now - g_last_btn_ms > 220U)) {
+        g_last_btn_ms = now;
+        handle_ui_event(SAMP_UI_EVT_CYCLE_MODE);
+    }
+    g_btn_prev = btn;
+
+    /* 3. Touchscreen polling + 15 Hz FFT/UI refresh */
+    if (g_lcd_ok) {
+        samp_ui_evt_t evt = samp_ui_poll_touch(now);
+        if (evt != SAMP_UI_EVT_NONE) {
+            handle_ui_event(evt);
+        }
+    }
+
+    if (now - g_last_ui_ms >= UI_REFRESH_MS) {
+        float dt = (float)(now - g_last_ui_ms) * 0.001f;
+        g_last_ui_ms = now;
+
+        if (!g_frozen) {
+            if (g_samp.mode == SAMP_MODE_ALIAS) {
+                if (g_samp.auto_sweep) {
+                    samp_engine_step_sweep(&g_samp, dt);
+                    dac_update_phase_inc(g_samp.dac_freq_hz);
+                }
+                /* Snapshot contiguous 512-sample ADC1 ring buffer */
+                uint32_t wr = g_adc_wr;
+                for (uint32_t i = 0; i < SAMP_ALIAS_FFT_N; i++) {
+                    g_adc_snap[i] = g_adc_ring[(wr + i) & (SAMP_ALIAS_FFT_N - 1U)];
+                }
+                samp_engine_analyze_alias(&g_samp, g_adc_snap);
+            } else {
+                samp_engine_analyze_audio(&g_samp);
+            }
+        }
+
+        if (g_lcd_ok) {
+            samp_ui_state_t st = make_ui_state();
+            samp_ui_update(&g_samp, &st);
+        }
+    }
+
+    if (now - g_last_status_ms >= STATUS_PRINT_MS) {
+        g_last_status_ms = now;
+        print_status();
     }
 }

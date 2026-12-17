@@ -20,7 +20,7 @@ STM32 hardware labs for Digital Signal Processing (DSP) and related embedded exp
 | [`dsp/ch05-dtmf-disco`](dsp/ch05-dtmf-disco/) | STM32F769I-DISCO | Ready | Chapter 5: Real-time 8 kHz DTMF decoder implementing 7+7-channel streaming Goertzel (`N = 205`, 50% overlap) with dark/white-print 800×480 LCD UI and host WAV/PNG simulator. |
 | [`dsp/ch06-fft-disco`](dsp/ch06-fft-disco/) | STM32F769I-DISCO | Ready | Chapter 6: Real-time 48 kHz windowed FFT spectrum analyzer (`N = 512..4096`, Rect/Hann/Hamming), parabolic peak interpolation tuner, THD estimator, dual dark/white-print LCD themes, and host WAV-to-PNG screenshot renderer. |
 | [`dsp/ch07-spectrogram-disco`](dsp/ch07-spectrogram-disco/) | STM32F769I-DISCO | Ready | Chapter 7: Real-time 22.05 kHz color STFT spectrogram waterfall (DMA2D scrolling, `N = 256..2048`, Linear/Log, dark/white-print themes), 512-pt WOLA spectral-subtraction denoiser, and host WAV-to-PNG renderer. |
-| [`dsp/ch08-sampling-disco`](dsp/ch08-sampling-disco/) | STM32F769I-DISCO | Starter | Chapter 8: Sampling, aliasing & quantization starter pre-wired with 48 kHz audio, SDRAM, 800×480 LCD + touch BSP, and CMSIS-DSP. |
+| [`dsp/ch08-sampling-disco`](dsp/ch08-sampling-disco/) | STM32F769I-DISCO | Ready | Chapter 8: Single-board `PA4 (DAC1 @ 180 kHz) → PA6 (ADC1 @ 8 kHz)` physical aliasing lab with folding diagram + 48 kHz real-time `(-1)^m` spectral inversion, 4–6 bit quantization, TPDF dither & 1st-order noise shaping, dark/white-print LCD UI, and host WAV/PNG simulator. |
 | [`dsp/ch09-pitch-disco`](dsp/ch09-pitch-disco/) | STM32F769I-DISCO | Ready | Chapter 9: Real-time 32 kHz dual-head WSOLA/OLA pitch shifter (`-12..+12` semitones), YIN CMNDF pitch detector, chromatic Auto-Tune & harmony modes, dual dark/white-print LCD UI, and host WAV/PNG simulator. |
 
 ## Repository Layout
@@ -52,6 +52,6 @@ cmake --build --preset Release
   ```bash
   python3 dsp/common/dump_fb.py screenshot.png
   ```
-- **Offline host rendering (all 7 DISCO LCD labs: Ch1 Bode, Ch4 EQ & Howling, Ch5 DTMF, Ch6 FFT, Ch7 Spectrogram, Ch9 Pitch)**: compile and run the exact same C DSP & UI code natively on Linux/macOS to generate dark or white-background print-ready PNGs (see each lab's `tools/render_*.py`).
+- **Offline host rendering (all 8 DISCO LCD labs: Ch1 Bode, Ch4 EQ & Howling, Ch5 DTMF, Ch6 FFT, Ch7 Spectrogram, Ch8 Sampling, Ch9 Pitch)**: compile and run the exact same C DSP & UI code natively on Linux/macOS to generate dark or white-background print-ready PNGs (see each lab's `tools/render_*.py`).
 
 See each lab's `README.md` for wiring, flashing, and testing instructions.
