@@ -46,3 +46,15 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch05-dtmf-disco.elf -v -rst
 | `+` / `-` | Adjust headphone volume (±5) |
 | `p` | Print current CPU load, 7 tone dB levels, and history |
 | `h` / `?` | Print help menu |
+| `t` | Toggle color theme (`DARK` / white print-ready `LIGHT`) |
+
+## Pixel-Exact Screenshots (No Camera Needed)
+
+```bash
+# Synthesize a DTMF sequence (or pass any .wav/.flac/.ogg recording) -> white-background PNG
+python3 tools/render_wav.py "synth:13800138000*#" dtmf_light.png --theme light
+python3 tools/render_wav.py dial.wav dtmf_dial.png --theme light
+
+# Or capture directly from a connected board over ST-LINK SWD
+python3 ../common/dump_fb.py board_screenshot.png
+```

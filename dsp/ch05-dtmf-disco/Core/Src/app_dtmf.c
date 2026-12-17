@@ -75,6 +75,7 @@ static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_monitor_on = 1;
+static fb_theme_t           g_theme = FB_THEME_DARK;
 static input_sel_t          g_input_sel = INPUT_AUTO;
 static uint8_t              g_active_linein = 0;
 static uint8_t              g_input_changed = 0;
@@ -476,6 +477,9 @@ void app_dtmf_loop(void)
         } else if (ch == 'c' || ch == 'C') {
             dtmf_decoder_clear_history(&g_dtmf);
             printf("[DTMF] history cleared\n");
+        } else if (ch == 't' || ch == 'T') {
+            g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+            printf("[THEME] %s\n", (g_theme == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
         } else if (ch == 'm' || ch == 'M') {
             toggle_monitor();
         } else if (ch == 'i' || ch == 'I') {
@@ -516,6 +520,7 @@ void app_dtmf_loop(void)
         ui.history_len = g_dtmf.history_len;
         ui.history_seq = g_dtmf.history_seq;
         ui.total_digits = g_dtmf.total_digits;
+        ui.theme = g_theme;
         dtmf_ui_update(&ui);
     }
 }
