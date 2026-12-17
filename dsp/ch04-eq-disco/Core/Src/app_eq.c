@@ -5,6 +5,7 @@
 #include "main.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_lcd.h"
 #include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
@@ -72,6 +73,7 @@ static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_bypass = 0;
+static fb_theme_t           g_theme = FB_THEME_DARK;
 static uint8_t              g_selected_band = 3; /* Default 1 kHz */
 static eq_preset_t          g_preset_idx = EQ_PRESET_FLAT;
 static input_sel_t          g_input_sel = INPUT_AUTO;
@@ -358,9 +360,10 @@ void app_eq_init(void)
         .active_linein = g_active_linein,
         .selected_band = g_selected_band,
         .cpu_x10 = 0,
-        .peak = 0.0f
+        .peak = 0.0f,
+        .theme = g_theme
     };
-    if (!eq_ui_init(&g_eq, &st)) {
+    if (!eq_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_eq, &st)) {
         printf("WARNING: LCD init failed, continuing with UART-only control.\n");
     }
 
@@ -456,6 +459,9 @@ void app_eq_loop(void)
             g_line_on_cnt = 0;
             g_line_off_cnt = 0;
             printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
+        } else if (evt.type == EQ_UI_EVT_TOGGLE_THEME) {
+            g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+            printf("[THEME] %s\n", (g_theme == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
         }
 
         eq_ui_status_t st = {
@@ -463,7 +469,8 @@ void app_eq_loop(void)
             .active_linein = g_active_linein,
             .selected_band = g_selected_band,
             .cpu_x10 = calc_cpu_x10(),
-            .peak = g_last_peak
+            .peak = g_last_peak,
+            .theme = g_theme
         };
         eq_ui_update(&g_eq, &st);
     }
@@ -522,6 +529,9 @@ void app_eq_loop(void)
             print_status();
         } else if (ch == 's' || ch == 'S') {
             print_status();
+        } else if (ch == 't' || ch == 'T') {
+            g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+            printf("[THEME] %s\n", (g_theme == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
         } else if (ch == 'h' || ch == 'H') {
             print_help();
         }

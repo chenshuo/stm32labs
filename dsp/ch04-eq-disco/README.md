@@ -54,3 +54,15 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch04-eq-disco.elf -v -rst
 | `i` | Cycle input source (`Auto`, `PDM Mic`, `Line-In`) |
 | `+` / `-` | Adjust headphone volume (`±5`) |
 | `s` / `h` | Print status / help |
+| `t` | Toggle color theme (`DARK` / white print-ready `LIGHT`; also tap top bar) |
+
+## Pixel-Exact Screenshots (No Camera Needed)
+
+```bash
+# White-background print-ready EQ screenshot from any preset or custom 7-band gains
+python3 tools/render_eq.py eq_vshape_light.png --preset vshape --theme light
+python3 tools/render_eq.py eq_custom_light.png --gains "8,4,-3,-5,2,6,4" --theme light
+
+# Or capture directly from a connected board over ST-LINK SWD
+python3 ../common/dump_fb.py board_screenshot.png
+```

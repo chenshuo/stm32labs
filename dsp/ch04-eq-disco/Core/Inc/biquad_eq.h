@@ -1,7 +1,9 @@
 #ifndef BIQUAD_EQ_H
 #define BIQUAD_EQ_H
 
+#ifndef HOST_SIM
 #include "arm_math.h"
+#endif
 #include <stdint.h>
 
 #define EQ_NUM_BANDS        7U
@@ -37,8 +39,10 @@ typedef struct {
     float coeffs[EQ_NUM_BANDS * 5U];
     float state_l[EQ_NUM_BANDS * 2U];
     float state_r[EQ_NUM_BANDS * 2U];
+#ifndef HOST_SIM
     arm_biquad_cascade_df2T_instance_f32 inst_l;
     arm_biquad_cascade_df2T_instance_f32 inst_r;
+#endif
 } biquad_eq_t;
 
 extern const eq_band_spec_t k_eq_bands[EQ_NUM_BANDS];

@@ -97,8 +97,10 @@ void biquad_eq_init(biquad_eq_t *eq, float sample_rate_hz)
         eq->gain_db[b] = 0.0f;
         compute_band_coeffs(&k_eq_bands[b], eq->fs, 0.0f, &eq->coeffs[b * 5U]);
     }
+#ifndef HOST_SIM
     arm_biquad_cascade_df2T_init_f32(&eq->inst_l, EQ_NUM_BANDS, eq->coeffs, eq->state_l);
     arm_biquad_cascade_df2T_init_f32(&eq->inst_r, EQ_NUM_BANDS, eq->coeffs, eq->state_r);
+#endif
 }
 
 void biquad_eq_reset_state(biquad_eq_t *eq)
@@ -133,8 +135,27 @@ void biquad_eq_process_stereo(biquad_eq_t *eq,
                               float *out_l, float *out_r,
                               uint32_t block_size)
 {
+#ifdef HOST_SIM
+    memcpy(out_l, in_l, block_size * sizeof(float));
+    memcpy(out_r, in_r, block_size * sizeof(float));
+    for (uint32_t b = 0; b < EQ_NUM_BANDS; b++) {
+        const float *c = &eq->coeffs[b * 5U];
+        float b0 = c[0], b1 = c[1], b2 = c[2], a1 = c[3], a2 = c[4];
+        float s1l = eq->state_l[b * 2U], s2l = eq->state_l[b * 2U + 1U];
+        float s1r = eq->state_r[b * 2U], s2r = eq->state_r[b * 2U + 1U];
+        for (uint32_t i = 0; i < block_size; i++) {
+            float xl = out_l[i], yl = b0 * xl + s1l;
+            s1l = b1 * xl + a1 * yl + s2l; s2l = b2 * xl + a2 * yl; out_l[i] = yl;
+            float xr = out_r[i], yr = b0 * xr + s1r;
+            s1r = b1 * xr + a1 * yr + s2r; s2r = b2 * xr + a2 * yr; out_r[i] = yr;
+        }
+        eq->state_l[b * 2U] = s1l; eq->state_l[b * 2U + 1U] = s2l;
+        eq->state_r[b * 2U] = s1r; eq->state_r[b * 2U + 1U] = s2r;
+    }
+#else
     arm_biquad_cascade_df2T_f32(&eq->inst_l, in_l, out_l, block_size);
     arm_biquad_cascade_df2T_f32(&eq->inst_r, in_r, out_r, block_size);
+#endif
 }
 
 float biquad_eq_eval_mag_db(const biquad_eq_t *eq, float freq_hz)

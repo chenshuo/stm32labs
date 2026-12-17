@@ -91,6 +91,7 @@ set_source_files_properties(
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+    ${CMAKE_SOURCE_DIR}/../common
     ${BSP_DIR}/STM32F769I-Discovery
     ${BSP_DIR}/Components/Common
     ${BSP_DIR}/Components/wm8994
