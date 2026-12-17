@@ -1,28 +1,53 @@
-# Chapter 4: Real-Time IIR Notch & Howling Suppression Starter on STM32F769I-DISCO
+# Chapter 4: Real-Time IIR Notch & Automatic Howling Suppressor on STM32F769I-DISCO
 
-## Overview
+Real-time **22.05 kHz** low-latency (`BLOCK_SIZE = 128`, `5.80 ms`) cascaded IIR notch filter & **Notch-Filter-Based Howling Suppression (NHS)** lab on **STM32F769I-DISCO**, matching Chapter 4 (`§4.2` 5-coefficient IIR notch & `§4.3.2` closed-loop microphone howling suppression).
 
-Clean starter project for Chapter 4 (`dsp/ch04-iir-notch-disco`), adapted from the verified STM32F769I-DISCO audio skeleton in `dsp/ch02-convolution-disco`.
+## Features
 
-Configured as a low-latency **22.05 kHz** real-time audio pass-through starter (`BLOCK_SIZE = 128` samples, 5.80 ms/block) with onboard stereo PDM microphone capture (DFSDM1), 3.5 mm Line-In (`SAI1_Block_B` auto/manual switch), adjustable digital loop gain (`g`/`G`), soft limiter (`tanhf` + `__SSAT`), Cortex-M7 `DWT->CYCCNT` benchmarking, and `USART1` console—ready for adding cascaded IIR notch slots and real-time FFT peak howling suppression in `Core/Src/app_iir.c`.
+- **Cascaded 5-Coefficient IIR Notch Bank (`notch_engine.c`)**:
+  - Up to **6 cascaded 2nd-order DF2T notch slots** designed online via Chapter 4 eq. (`eq:notch`, matching `scipy.signal.iirnotch`), with selectable quality factor **`Q = 20 / 30 / 60`** (default `Q = 30`).
+- **Real-Time 512-pt FFT Howling Detector**:
+  - Evaluates narrowband peak prominence (`> 15 dB` over local background floor, `> -45 dBFS`, `> 6 dB` narrowband shoulder, `>= 6` consecutive frames ≈ `70 ms` persistence) on the post-notch spectrum (`300–9500 Hz`), refines $f_0$ via 3-point parabolic dB interpolation, and deploys a notch slot automatically within tens of milliseconds.
+- **Safety Output Stage**:
+  - Adjustable digital loop gain (`0.1x–16.0x`), soft limiter (`tanhf`), and 16-bit saturation (`__SSAT`).
+  - **Safety Warning**: Connect a desktop speaker to 3.5 mm Line-Out for closed-loop acoustic feedback experiments — **do NOT wear in-ear headphones** during howling tests!
+- **800×480 Touchscreen UI (`notch_ui.c`, shared `dsp/common/fb_draw.h`)**:
+  - Overlays **Pre-Notch (Input)** spectrum (amber) and **Post-Notch (Output)** spectrum (blue/cyan) across `0–10 kHz`, marking every locked notch slot with vertical dashed indicators and frequency tags.
+  - Dual **DARK** and white print-ready **LIGHT** themes.
 
-> **Safety Note**: When running the closed-loop microphone feedback experiment with a desktop speaker plugged into `CN13`, **do NOT wear in-ear headphones**.
+## Controls
+
+### Touchscreen (Bottom Bar)
+
+| Button | Action |
+| --- | --- |
+| `NHS:ON` / `NHS:OFF` | Toggle automatic howling suppression (also blue **USER** button) |
+| `CLEAR` | Clear all locked notch slots |
+| `GAIN -` / `GAIN +` | Scale digital loop gain `×0.8` / `×1.25` |
+| `Q:30` | Cycle notch `Q` (`20` → `30` → `60`) |
+| `DARK` / `LIGHT` | Toggle dark LCD theme / white print-ready theme |
+
+### Serial Console (`USART1` 115200 8N1)
+
+`n` (toggle NHS), `c` (clear slots), `g`/`G` (loop gain `×0.8`/`×1.25`), `q` (cycle `Q`), `f` (freeze display), `t` (dark/light theme), `m` (mute speaker), `i` (input Auto/Mic/Line-In), `+`/`-` (output volume), `p` (status), `h` (help).
 
 ## Build & Flash
 
 ```bash
 cmake --preset Release
-cmake --build --preset Release
+cmake --build build/Release
 STM32_Programmer_CLI -c port=SWD -w build/Release/ch04-iir-notch-disco.elf -v -rst
 ```
 
-## Serial Console Controls (`USART1` 115200 8N1)
+## Pixel-Exact Screenshots & Offline Audio Test (No Camera Needed)
 
-| Key | Action |
-| --- | --- |
-| `m` | Toggle output pass-through (also mapped to blue **USER** button) |
-| `g` / `G` | Decrease / increase digital loop gain (`x0.8` / `x1.25`) |
-| `i` | Cycle input source (`Auto` → `PDM Mic` → `Line-In`) |
-| `+` / `-` | Adjust codec output volume (±5) |
-| `p` | Print CPU load, loop gain, and input peak |
-| `h` | Print help menu |
+```bash
+# Built-in speech-bed + dual howling test (2850 Hz & 5140 Hz) -> white-background PNG + clean WAV
+python3 tools/render_wav.py synth:howling ch04_nhs_light.png --theme light --q 30 --out-wav clean.wav
+
+# Run the exact STM32 NHS engine on a real howling recording (e.g. howling.ogg)
+python3 tools/render_wav.py howling.ogg ch04_real.png --theme light --start 10 --duration 4 --out-wav clean.wav
+
+# Capture directly from a connected board over ST-LINK SWD
+python3 ../common/dump_fb.py board_screenshot.png
+```

@@ -1,9 +1,12 @@
 #include "app_iir.h"
 
-#include "arm_math.h"
 #include "main.h"
+#include "notch_engine.h"
+#include "notch_ui.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
+#include "stm32f769i_discovery_lcd.h"
+#include "stm32f769i_discovery_sdram.h"
 #include "usart.h"
 
 #include <math.h>
@@ -57,6 +60,7 @@ static DMA_HandleTypeDef g_hdma_sai_rx;
 static float g_in_buf[BLOCK_SIZE];
 static float g_out_buf[BLOCK_SIZE];
 static float g_line_buf[BLOCK_SIZE];
+static notch_engine_t g_notch;
 
 /* 1-pole DC blocker states for PDM mic and Line-In */
 static float g_dc_x1 = 0.0f;
@@ -69,13 +73,14 @@ static volatile buf_state_t g_rec_state = BUF_NONE;
 static volatile uint32_t    g_overruns = 0;
 static uint8_t              g_audio_out_started = 0;
 static uint8_t              g_monitor_on = 1;
+static uint8_t              g_frozen = 0;
+static fb_theme_t           g_theme = FB_THEME_DARK;
 static input_sel_t          g_input_sel = INPUT_AUTO;
 static uint8_t              g_active_linein = 0;
 static uint8_t              g_input_changed = 0;
 static uint32_t             g_line_on_cnt = 0;
 static uint32_t             g_line_off_cnt = 0;
 static uint8_t              g_volume = 50;      /* conservative initial volume for speaker loop */
-static float                g_loop_gain = 1.0f; /* adjustable digital loop gain */
 static uint32_t             g_last_cycles = 0;
 static float                g_last_peak = 0.0f;
 
@@ -275,13 +280,8 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
         g_last_peak = mic_peak;
     }
 
-    /* 2. Apply loop gain + TODO hook for cascaded IIR notch slots & FFT peak detector */
-    for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
-        g_out_buf[i] = g_in_buf[i] * g_loop_gain;
-    }
-
-    /* TODO: Run 2-3 cascaded notch slots (arm_biquad_cascade_df2T_f32 or SVF)
-     * and feed g_in_buf into background 512-pt arm_rfft_fast_f32 howling detector */
+    /* 2. Apply loop gain + cascaded DF2T notch slots + 512-pt FFT howling detector */
+    notch_engine_process_block(&g_notch, g_in_buf, g_out_buf);
 
     /* 3. Output stage with soft limiter (tanhf) + hard 16-bit clamp to protect ears & speaker */
     if (g_monitor_on) {
@@ -299,19 +299,20 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
     g_last_cycles = dwt_cycles() - t0;
 }
 
-/* ---------- Console helpers ---------- */
+/* ---------- Console & UI helpers ---------- */
 
 static void print_status(void)
 {
     /* Budget per 128-sample block at 22050 Hz @ 216 MHz = 1,253,878 cycles (5.80 ms) */
     const uint32_t budget = 1253878UL;
     uint32_t pct_x100 = (uint32_t)(((uint64_t)g_last_cycles * 10000ULL) / budget);
-    uint32_t gain_x100 = (uint32_t)(g_loop_gain * 100.0f + 0.5f);
     uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    printf("[IIR] mon=%u g=%lu.%02lux in=%s v=%u cyc=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
-           (unsigned)g_monitor_on,
-           (unsigned long)(gain_x100 / 100U),
-           (unsigned long)(gain_x100 % 100U),
+    printf("[NHS] %s slots=%lu/%u Q=%.0f g=%.2fx in=%s v=%u cyc=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
+           g_notch.nhs_en ? "ON" : "OFF",
+           (unsigned long)g_notch.num_active,
+           (unsigned)NOTCH_MAX_SLOTS,
+           (double)g_notch.q_factor,
+           (double)g_notch.loop_gain,
            g_active_linein ? "LINE" : "MIC",
            (unsigned)g_volume,
            (unsigned long)g_last_cycles,
@@ -324,24 +325,64 @@ static void print_status(void)
 static void toggle_monitor(void)
 {
     g_monitor_on = !g_monitor_on;
-    if (g_monitor_on) {
-        BSP_LED_On(LED_GREEN);
-    } else {
-        BSP_LED_Off(LED_GREEN);
-    }
+    if (g_monitor_on) BSP_LED_On(LED_GREEN); else BSP_LED_Off(LED_GREEN);
     printf("[MON] output %s\n", g_monitor_on ? "ON" : "MUTED");
+}
+
+static void handle_ui_event(notch_ui_evt_t evt)
+{
+    if (evt == NOTCH_UI_EVT_TOGGLE_NHS) {
+        notch_engine_set_nhs(&g_notch, !g_notch.nhs_en);
+        printf("[NHS] %s\n", g_notch.nhs_en ? "ENABLED" : "BYPASSED");
+        print_status();
+    } else if (evt == NOTCH_UI_EVT_CLEAR_SLOTS) {
+        notch_engine_clear_slots(&g_notch);
+        printf("[NHS] cleared all notch slots\n");
+        print_status();
+    } else if (evt == NOTCH_UI_EVT_GAIN_DOWN) {
+        notch_engine_set_gain(&g_notch, g_notch.loop_gain * 0.8f);
+        print_status();
+    } else if (evt == NOTCH_UI_EVT_GAIN_UP) {
+        notch_engine_set_gain(&g_notch, g_notch.loop_gain * 1.25f);
+        print_status();
+    } else if (evt == NOTCH_UI_EVT_CYCLE_Q) {
+        notch_engine_cycle_q(&g_notch);
+        printf("[NHS] Q=%.0f\n", (double)g_notch.q_factor);
+        print_status();
+    } else if (evt == NOTCH_UI_EVT_TOGGLE_THEME) {
+        g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+        printf("[THEME] %s\n", (g_theme == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
+    }
 }
 
 static void print_help(void)
 {
-    printf("Controls (USART1 115200 8N1 or blue USER button):\n");
-    printf("  m   : Toggle output pass-through (current: %s)\n",
-           g_monitor_on ? "ON" : "MUTED");
+    printf("Controls (USART1 115200 8N1, touchscreen, or blue USER button):\n");
+    printf("  n   : Toggle automatic howling suppression NHS ON/OFF (also blue USER button)\n");
+    printf("  c   : Clear all locked notch slots\n");
     printf("  g/G : Decrease / Increase digital loop gain x0.8 / x1.25\n");
+    printf("  q   : Cycle notch Q factor (20 / 30 / 60)\n");
+    printf("  f   : Freeze / resume spectrum display\n");
+    printf("  t   : Toggle color theme (DARK / white print-ready LIGHT)\n");
+    printf("  m   : Mute / unmute speaker output\n");
     printf("  i   : Cycle input source (Auto / Mic / Line-In)\n");
     printf("  +/- : Output volume +/- 5 (current: %u)\n", (unsigned)g_volume);
-    printf("  p   : Print CPU load, loop gain & input peak\n");
+    printf("  p   : Print status & locked notch frequencies\n");
     printf("  h   : Show this help\n\n");
+}
+
+static notch_ui_state_t make_ui_state(void)
+{
+    notch_ui_state_t st = {
+        .active_linein = g_active_linein,
+        .nhs_en = g_notch.nhs_en,
+        .frozen = g_frozen,
+        .theme = g_theme,
+        .loop_gain = g_notch.loop_gain,
+        .q_factor = g_notch.q_factor,
+        .num_active = g_notch.num_active
+    };
+    return st;
 }
 
 /* ---------- Public entry points ---------- */
@@ -353,9 +394,22 @@ void app_iir_init(void)
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
-    printf("\n\n=== STM32F769I-DISCO Chapter 4 IIR Notch Starter (22.05 kHz Skeleton) ===\n");
-    printf("fs=22050 Hz, B=%u (5.80 ms)\n", (unsigned)BLOCK_SIZE);
+    printf("\n\n=== STM32F769I-DISCO Chapter 4: Real-Time IIR Notch & Howling Suppressor ===\n");
+    printf("fs=22050 Hz, B=%u (5.80 ms), %u cascaded DF2T notch slots + 512-pt FFT NHS\n",
+           (unsigned)BLOCK_SIZE, (unsigned)NOTCH_MAX_SLOTS);
     printf("WARNING: Connect desktop speaker to 3.5 mm OUT for closed-loop test; DO NOT wear in-ear headphones!\n");
+
+    if (BSP_SDRAM_Init() != SDRAM_OK) {
+        printf("ERROR: BSP_SDRAM_Init failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+
+    notch_engine_init(&g_notch, (float)AUDIO_FS);
+    notch_ui_state_t st = make_ui_state();
+    if (!notch_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_notch, &st)) {
+        printf("WARNING: LCD init failed, continuing with UART-only control.\n");
+    }
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
@@ -405,6 +459,7 @@ void app_iir_loop(void)
 {
     static uint8_t  prev_btn = 0;
     static uint32_t last_btn_tick = 0;
+    static uint32_t last_ui_tick = 0;
     static uint32_t last_stat_tick = 0;
 
     buf_state_t state = g_rec_state;
@@ -424,15 +479,25 @@ void app_iir_loop(void)
 
     uint32_t now = HAL_GetTick();
 
-    /* Non-blocking blue USER button debounce */
+    /* Non-blocking blue USER button toggles NHS ON/OFF */
     uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
     if (btn && !prev_btn && (now - last_btn_tick >= 150U)) {
         last_btn_tick = now;
-        toggle_monitor();
+        handle_ui_event(NOTCH_UI_EVT_TOGGLE_NHS);
     }
     prev_btn = btn;
 
-    /* Periodic status print every 3 seconds (or immediately on auto input switch) */
+    /* Refresh LCD & poll touchscreen at ~15 Hz */
+    if (now - last_ui_tick >= 65U) {
+        last_ui_tick = now;
+        notch_ui_evt_t evt = notch_ui_poll_touch(now);
+        if (evt != NOTCH_UI_EVT_NONE) {
+            handle_ui_event(evt);
+        }
+        notch_ui_state_t st = make_ui_state();
+        notch_ui_update(&g_notch, &st);
+    }
+
     if (g_input_changed) {
         g_input_changed = 0;
         printf("[INPUT] active=%s (%s)\n",
@@ -447,16 +512,23 @@ void app_iir_loop(void)
     /* Non-blocking single-char serial command poll */
     uint8_t ch = 0;
     if (HAL_UART_Receive(&huart1, &ch, 1, 0) == HAL_OK) {
-        if (ch == 'm' || ch == 'M') {
-            toggle_monitor();
+        if (ch == 'n' || ch == 'N') {
+            handle_ui_event(NOTCH_UI_EVT_TOGGLE_NHS);
+        } else if (ch == 'c' || ch == 'C') {
+            handle_ui_event(NOTCH_UI_EVT_CLEAR_SLOTS);
         } else if (ch == 'g') {
-            g_loop_gain *= 0.8f;
-            if (g_loop_gain < 0.1f) g_loop_gain = 0.1f;
-            print_status();
+            handle_ui_event(NOTCH_UI_EVT_GAIN_DOWN);
         } else if (ch == 'G') {
-            g_loop_gain *= 1.25f;
-            if (g_loop_gain > 16.0f) g_loop_gain = 16.0f;
+            handle_ui_event(NOTCH_UI_EVT_GAIN_UP);
+        } else if (ch == 'q' || ch == 'Q') {
+            handle_ui_event(NOTCH_UI_EVT_CYCLE_Q);
+        } else if (ch == 'f' || ch == 'F') {
+            g_frozen = !g_frozen;
             print_status();
+        } else if (ch == 't' || ch == 'T') {
+            handle_ui_event(NOTCH_UI_EVT_TOGGLE_THEME);
+        } else if (ch == 'm' || ch == 'M') {
+            toggle_monitor();
         } else if (ch == 'i' || ch == 'I') {
             g_input_sel = (input_sel_t)((g_input_sel + 1) % INPUT_SEL_COUNT);
             g_line_on_cnt = 0;
