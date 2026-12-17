@@ -72,5 +72,17 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch01-bode-disco.elf -v -rst
 | `k` | Clear calibration back to unity reference |
 | `K` | Toggle `Continuous` loop vs `Single-Shot` sweep |
 | `d` / `D` | Dump all 81 points (`idx,freq_hz,mag_db,phase_deg,ref_dbfs,flags`) as CSV |
+| `t` | Toggle color theme (`DARK` / white print-ready `LIGHT`) |
 | `+` / `-` | Adjust TX excitation drive amplitude (`10% – 90%`, default `50%`) |
 | `h` / `?` | Print UART help menu and current sweep summary |
+
+## Pixel-Exact Screenshots (No Camera Needed)
+
+```bash
+# Run the exact 48 kHz lock-in sweep on a simulated DUT -> white-background print PNG
+python3 tools/render_bode.py bode_rlc_light.png --dut rlc:1000:2.5 --theme light
+python3 tools/render_bode.py bode_rc_light.png  --dut rc:1000 --theme light
+
+# Or capture directly from a connected board over ST-LINK SWD
+python3 ../common/dump_fb.py board_screenshot.png
+```

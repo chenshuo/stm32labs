@@ -414,6 +414,10 @@ void app_bode_loop(void)
             printf("[MODE] %s\n", g_bode.continuous ? "Continuous loop" : "Single-shot");
         } else if (ch == 'd' || ch == 'D') {
             dump_csv();
+        } else if (ch == 't' || ch == 'T') {
+            fb_theme_t next = (bode_ui_get_theme() == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+            bode_ui_set_theme(next, &g_bode);
+            printf("[THEME] %s\n", (next == FB_THEME_LIGHT) ? "LIGHT" : "DARK");
         } else if (ch == '+' || ch == '=') {
             bode_engine_set_drive_pct(&g_bode, (uint8_t)(g_bode.drive_pct + 10U));
             printf("[DRV] %u%%\n", (unsigned)g_bode.drive_pct);
