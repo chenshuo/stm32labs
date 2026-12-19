@@ -65,5 +65,21 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/nucleo-sinewave.elf -v -rst
   - Mode `6` (**GS Q31**): rock-steady amplitude and zero DC offset.
 - **100 Hz (`c`) Drift & XY Lissajous**:
   - Trigger on `PA4` Square: Mode `1` (**Direct Form Q15**, ~103–104 Hz) glides continuously across the screen relative to `PA4` (~3–4 cycles/s), whereas Mode `6` (**GS Q31**) stays locked. Switch `PA4` to **Sine LUT (`w`)** and put the scope in **XY mode** to watch a stationary circle for Mode `6`/`9` vs a spinning/collapsing Lissajous figure for Mode `1`/`2`.
-- **1 kHz (`e`) Divergence**:
-  - Mode `2` (**RotMat Q15**) has $\det > 1$ at 1 kHz and grows to full-scale clipping within 2 seconds.
+- **440 Hz (`d`) / 1 kHz (`e`) Divergence**:
+  - Mode `2` (**RotMat Q15**) has $\det > 1$ at both 440 Hz and 1 kHz and grows to full-scale rail clipping within 2 seconds.
+
+### Oscilloscope Captures
+
+Direct `PA5` (`DAC_OUT2`) captures with no external reconstruction filter:
+
+- **1 kHz normal sine** (48 samples/cycle at 48 kHz, zero-order hold steps visible; 999.995 Hz, 2.96 Vpp):
+
+  ![1 kHz sine wave on PA5](ch01-sine-1khz.png)
+
+- **Direct Form Q15 at 100 Hz** (frequency shifts to 104.347 Hz due to Q15 quantization of $2\cos\omega$):
+
+  ![Direct Form Q15 at 100 Hz](ch01-sine-104hz.png)
+
+- **Rotation Matrix Q15 at 440 Hz** (diverges to 3.32 Vpp rail clipping, 439.961 Hz):
+
+  ![Rotation Matrix Q15 at 440 Hz](ch01-sine-440hz.png)
