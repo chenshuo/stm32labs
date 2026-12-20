@@ -44,3 +44,17 @@ Press the blue **USER** button (or `D` over UART) to step through 7 curated osci
 | `w` | Cycle test waveform (`100 Hz Square` → `200 Hz Square` → `100 Hz Impulse` → `400 Hz 3-Harmonic`) |
 | `r` | Re-run Cortex-M7 DWT cycle benchmark (`FIR 31/63/127` vs `IIR 4th-order`) |
 | `p` / `h` | Print current configuration & cycles / show help |
+
+## Oscilloscope Captures
+
+- **Demo 1 — 100 Hz Square Wave Step Response** (DC-coupled, 500 mV/div, 2.00 ms/div):
+  - **Yellow (`CH1`, `PA4`)**: 63-tap linear-phase `Remez-63` FIR — strictly symmetric pre-ringing and post-ringing around every transition, measured rising overshoot **8.60%**, delayed by constant $(63-1)/2 = 31$ samples ($\approx 0.65\text{ ms}$).
+  - **Cyan (`CH3`, `PA5`)**: 4th-order `Elliptic-4` IIR — zero pre-ringing before the edge, followed by a long asymmetric post-ringing tail with **21.59%** measured rising overshoot.
+
+  ![100 Hz square wave step response: symmetric FIR vs asymmetric IIR](ch03-fir-step-ringing.png)
+
+- **Demo 2 — Passband Phase Distortion on 400 + 1200 + 2000 Hz 3-Harmonic Wave** (DC-coupled, 1.00 V/div, 1.00 ms/div):
+  - All three odd harmonics lie strictly inside the flat 2.4 kHz passband (measured peak-to-peak amplitudes are nearly identical: **2.04 Vpp** on `CH1` vs. **2.12 Vpp** on `CH3`).
+  - **Yellow (`CH1`, `PA4`, `Remez-63`)** preserves the exact symmetric 3-peak flat-top waveform; **Cyan (`CH3`, `PA5`, `Elliptic-4`)** visibly tilts and skews the waveform purely from nonlinear passband group delay.
+
+  ![400/1200/2000 Hz passband phase distortion: linear-phase FIR vs Elliptic IIR](ch03-fir-phase-distortion.png)
