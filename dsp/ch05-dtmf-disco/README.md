@@ -48,6 +48,20 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch05-dtmf-disco.elf -v -rst
 | `h` / `?` | Print help menu |
 | `t` | Toggle color theme (`DARK` / white print-ready `LIGHT`) |
 
+## Measured Performance (STM32F769I-DISCO @ 216 MHz)
+
+At `fs = 8000 Hz`, `BLOCK_SIZE = 128` samples (`16.0 ms` = `3,456,000` cycles budget), `N = 205`, 50% overlap (`hop = 102`), PDM Mic + 2nd-harmonic guard ON, zero overruns (`ovr = 0`):
+
+- **1 Goertzel frame triggered in block** (typical): `~54,000` cycles (`53,966`–`54,002`, **1.56% CPU**, `~0.25 ms`)
+- **2 Goertzel frames triggered in block** (every ~4th block since `128 > 102`): `94,670` cycles (**2.73% CPU**, `~0.44 ms`)
+- Net cost per 14-channel (7 fundamental + 7 2nd-harmonic) 205-point Goertzel frame + decision logic: **`~40,700` cycles (`~0.19 ms`)**.
+
+## Live Board Screenshot
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`) while decoding `10086#` via the onboard PDM microphone (`IN:MIC`, `2nd-Harm: ON`, `KEY: #` active with `941 Hz = -32 dB` and `1477 Hz = -37 dB` above the `-42 dBFS` threshold):
+
+![Live STM32F769I-DISCO DTMF decoder decoding 10086#](ch05-dtmf-10086-lcd.png)
+
 ## Pixel-Exact Screenshots (No Camera Needed)
 
 ```bash
