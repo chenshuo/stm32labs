@@ -48,3 +48,12 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch01-am-transmit-nucleo.elf -v
 | `m` | Mute/unmute RF output on `PA4` |
 | `p` | Print carrier frequency, mode, modulation %, CPU cycle load, and underrun count |
 | `h` / `?` | Print help menu |
+
+## Oscilloscope Capture
+
+Mode `3` (1 kHz single-tone modulation, 540 kHz carrier, default modulation depth $m = 80\%$):
+
+- **Cyan (`CH3`, DC-coupled, 1.00 V/div)**: `PA5` 1 kHz baseband sine wave (999.995 Hz, 2.64 Vpp), phase-locked to the upper RF envelope.
+- **Yellow (`CH1`, AC-coupled, 100 mV/div, `1X` probe)**: `PA4` unbuffered 540.00 kHz AM waveform (604 mVpp under `1X` probe capacitance loading; envelope peak-to-valley ratio $\approx 9:1$, matching $(1+m)/(1-m)$ at $m = 80\%$).
+
+![540 kHz AM waveform with 1 kHz modulation](ch01-am-540khz.png)
