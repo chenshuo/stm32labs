@@ -155,7 +155,7 @@ static void detect_howling(notch_engine_t *eng)
     }
 
     if (eng->cand_streak >= HOWL_STREAK_FRAMES) {
-        /* Chapter 6.9 parabolic interpolation in dB for sub-bin frequency lock */
+        /* Chapter 7.2 parabolic interpolation in dB for sub-bin frequency lock */
         uint32_t bk = (uint32_t)best_k;
         float alpha = db[bk - 1U];
         float beta  = db[bk];
