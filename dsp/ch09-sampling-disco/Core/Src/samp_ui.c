@@ -9,7 +9,7 @@
 #include "stm32f769i_discovery_ts.h"
 #endif
 
-/* Layout A (8A Aliasing): left FFT panel + right folding diagram */
+/* Layout A (9A Aliasing): left FFT panel + right folding diagram */
 #define SPEC8A_X0           56U
 #define SPEC8A_Y0           118U
 #define SPEC8A_W            440U
@@ -26,7 +26,7 @@
 #define FOLD_FIN_MAX        12000.0f
 #define FOLD_FA_MAX         4000.0f
 
-/* Layout B (8B Audio Spectrum): full-width FFT panel */
+/* Layout B (9B Audio Spectrum): full-width FFT panel */
 #define SPEC8B_X0           56U
 #define SPEC8B_Y0           118U
 #define SPEC8B_W            730U
@@ -184,7 +184,7 @@ static void draw_topbar(const samp_ui_state_t *st)
     fb_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, 44U, p->topbar);
     fb_hline(g_ui.fb, 0U, 43U, FB_UI_W, p->border);
 
-    fb_draw_text(g_ui.fb, 14U, 12U, "Ch8: Sampling, Aliasing & Quant",
+    fb_draw_text(g_ui.fb, 14U, 12U, "Ch9: Sampling, Aliasing & Quant",
                  &Font20, p->text, p->topbar);
 
     if (st->mode == SAMP_MODE_ALIAS) {
@@ -223,7 +223,7 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
                  (double)(eng->alias_meas_hz * 0.001f),
                  (double)eng->alias_peak_db);
         snprintf(line2, sizeof(line2),
-                 "8A: DAC1(PA4@180k)->ADC1(PA6@8k) | fs/2=4.00kHz | %s | SWEEP:%s",
+                 "9A: DAC1(PA4@180k)->ADC1(PA6@8k) | fs/2=4.00kHz | %s | SWEEP:%s",
                  st->hw_jumper_ok ? "HW JUMPER OK" : "SIM FALLBACK",
                  st->auto_sweep ? "ON" : "OFF");
 
@@ -236,7 +236,7 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
         fb_draw_text(g_ui.fb, 534U, 57U, "f_out = 4.0k - f_in",
                      &Font16, p->marker, p->card);
         fb_draw_text(g_ui.fb, 24U, 79U,
-                     "8B: 3.5kHz LPF -> 6x Decim -> (-1)^m -> 6x Interp | Voice flips around 2.0 kHz",
+                     "9B: 3.5kHz LPF -> 6x Decim -> (-1)^m -> 6x Interp | Voice flips around 2.0 kHz",
                      &Font12, p->muted, p->card);
     } else {
         float sqnr = 6.02f * (float)st->bits + 1.76f;
@@ -248,15 +248,15 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
 
         if (st->mode == SAMP_MODE_QUANT) {
             snprintf(line2, sizeof(line2),
-                     "8B: Mid-tread %u-bit quantizer (L=%u): error correlates with signal -> odd harmonics",
+                     "9B: Mid-tread %u-bit quantizer (L=%u): error correlates with signal -> odd harmonics",
                      (unsigned)st->bits, (unsigned)(1U << st->bits));
         } else if (st->mode == SAMP_MODE_DITHER) {
             snprintf(line2, sizeof(line2),
-                     "8B: +/-1 LSB TPDF dither before %u-bit quantizer: eliminates spurs -> flat white floor",
+                     "9B: +/-1 LSB TPDF dither before %u-bit quantizer: eliminates spurs -> flat white floor",
                      (unsigned)st->bits);
         } else {
             snprintf(line2, sizeof(line2),
-                     "8B: TPDF + 1st-order error feedback Hn(z)=1-z^-1 (%u-bit): pushes noise above 4 kHz",
+                     "9B: TPDF + 1st-order error feedback Hn(z)=1-z^-1 (%u-bit): pushes noise above 4 kHz",
                      (unsigned)st->bits);
         }
 

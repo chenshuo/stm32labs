@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Render a pixel-exact 800x480 STM32F769I-DISCO Ch8 Sampling, Aliasing &
+Render a pixel-exact 800x480 STM32F769I-DISCO Ch9 Sampling, Aliasing &
 Quantization screenshot (PNG) — and optionally export processed 48 kHz WAV —
 from any .wav/.flac/.mp3 file or built-in test signal.
 
 Examples:
-  # 8A Physical Aliasing at f_in = 6.0 kHz (folds to 2.0 kHz @ fs = 8 kHz)
-  python3 render_wav.py synth:alias ch08_alias_6k.png --mode alias --freq 6000 --theme light
+  # 9A Physical Aliasing at f_in = 6.0 kHz (folds to 2.0 kHz @ fs = 8 kHz)
+  python3 render_wav.py synth:alias ch09_alias_6k.png --mode alias --freq 6000 --theme light
 
-  # 8B 4-bit truncation vs TPDF dither vs 1st-order noise shaping on a -16 dBFS 1 kHz sine
-  python3 render_wav.py synth:1000 ch08_quant.png  --mode quant  --bits 4 --theme light
-  python3 render_wav.py synth:1000 ch08_dither.png --mode dither --bits 4 --theme light
-  python3 render_wav.py synth:1000 ch08_nshape.png --mode nshape --bits 4 --theme light
+  # 9B 4-bit truncation vs TPDF dither vs 1st-order noise shaping on a -16 dBFS 1 kHz sine
+  python3 render_wav.py synth:1000 ch09_quant.png  --mode quant  --bits 4 --theme light
+  python3 render_wav.py synth:1000 ch09_dither.png --mode dither --bits 4 --theme light
+  python3 render_wav.py synth:1000 ch09_nshape.png --mode nshape --bits 4 --theme light
 
-  # 8B (-1)^m "alien speech" spectral inversion on a real voice file
-  python3 render_wav.py voice.wav ch08_invert.png --mode invert --out-wav voice_alien.wav
+  # 9B (-1)^m "alien speech" spectral inversion on a real voice file
+  python3 render_wav.py voice.wav ch09_invert.png --mode invert --out-wav voice_alien.wav
 """
 
 import argparse
@@ -59,11 +59,11 @@ def synthesize_f32(spec: str, fs: int) -> bytes:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Render STM32F769I-DISCO Ch8 Sampling, Aliasing & Quantization PNG/WAV"
+        description="Render STM32F769I-DISCO Ch9 Sampling, Aliasing & Quantization PNG/WAV"
     )
     ap.add_argument(
         "input_audio",
-        help="Input .wav/.flac/.mp3 path, 'synth:alias' (for 8A), or 'synth:<hz>' (e.g. synth:1000)",
+        help="Input .wav/.flac/.mp3 path, 'synth:alias' (for 9A), or 'synth:<hz>' (e.g. synth:1000)",
     )
     ap.add_argument("output_png", type=Path, help="Output 800x480 PNG screenshot path")
     ap.add_argument(
@@ -76,14 +76,14 @@ def main() -> int:
         "--freq",
         type=float,
         default=6000.0,
-        help="8A DAC input frequency in Hz (500..11500, default: 6000)",
+        help="9A DAC input frequency in Hz (500..11500, default: 6000)",
     )
     ap.add_argument(
         "--bits",
         type=int,
         choices=[4, 5, 6],
         default=4,
-        help="8B quantizer word length in bits (default: 4)",
+        help="9B quantizer word length in bits (default: 4)",
     )
     ap.add_argument(
         "--theme",
@@ -96,7 +96,7 @@ def main() -> int:
         dest="input_badge",
         choices=["line", "mic"],
         default="line",
-        help="Input source badge for 8B modes (default: line)",
+        help="Input source badge for 9B modes (default: line)",
     )
     ap.add_argument("--frozen", action="store_true", help="Show FROZEN badge")
     ap.add_argument("--start", type=float, default=0.0, help="Start offset in seconds (default: 0)")
@@ -106,7 +106,7 @@ def main() -> int:
     args = ap.parse_args()
 
     sim_bin = compile_host_sim(
-        "ch08_sim_host",
+        "ch09_sim_host",
         sources=[
             TOOLS_DIR / "sim_host.c",
             PROJ_DIR / "Core" / "Src" / "samp_engine.c",
