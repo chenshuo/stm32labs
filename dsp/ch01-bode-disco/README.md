@@ -15,6 +15,22 @@ Real-time analog frequency response analyzer (`dsp/ch01-bode-disco`) built on **
 - **Zero-Flicker 800×480 DSI LCD UI** ([bode_ui.c](Core/Src/bode_ui.c)):
   - Dual stacked 3-decade logarithmic grids (`20–20k Hz`), incremental column-slice trace redraw with `±180°` phase wrap handling, peak / `-3 dB` summary footer, and `CLIP!` / `REF LOW!` health alerts.
 
+### Implementation Notes
+
+- **Why the WM8994 registers are overridden.** For `INPUT_DEVICE_INPUT_LINE_1` the ST BSP leaves several settings that ruin the measurement, so `app_bode.c` rewrites them over I2C right after `BSP_AUDIO_OUT_Init()`:
+
+  | Register | BSP default | Value written |
+  | --- | --- | --- |
+  | `0x18` / `0x1A` | `0x000B`, already unmuted at 0 dB; rewritten with the volume-update bit so the gain is certain to take effect | `0x010B` |
+  | `0x29` / `0x2A` | `0x0035`: +30 dB boost (input resistance drops to about 1.3 kΩ and clips easily) and `MIXOUT` fed back into `MIXIN` | `0x0020` |
+  | `0x400` / `0x401` | ADC digital volume follows the BSP volume setting | `0x01C0` (0.0 dB) |
+  | `0x410` | ADC digital high-pass filter enabled (`0x1800`) | `0x0000` |
+  | `0x440` | `AIF1 DRC1` compressor enabled (`0x00DB`) | `0x0000` |
+
+- **Start-up order.** Initialize SDRAM and the DSI LCD before audio so they do not steal DMA cycles. Arm the circular RX DMA on the synchronous slave `SAI1_Block_B` before the master `SAI1_Block_A` starts its clocks.
+- **Quadrature reference.** The Gordon-Smith states are not exactly 90° apart, so the sine reference is recovered as `s[n] = (y[n] - eps/2 * x[n]) / cos(w/2)`, with `c[n] = x[n]`.
+- **Measurement window.** A second Gordon-Smith oscillator generates the periodic Hann window `w[m] = 1 - cos(2*pi*m/N)`, so no trigonometric function runs in the sample loop. At 20 Hz the window is 2 cycles (100 ms), which is also 5 cycles of 50 Hz and 6 cycles of 60 Hz; together with the window this rejects ADC offset and mains hum.
+
 ## Hardware Setup & Breadboard Wiring
 
 Connect two standard **3.5 mm TRS stereo cables** cleanly to a small breadboard (or TRS breakout adapters):
@@ -39,6 +55,7 @@ CN13 (Green Audio OUT, both L & R carry identical sine excitation)
    - `R = 1 kΩ`, `C = 100 nF` (`0.1 µF`) -> expect `-3.0 dB` and `-45°` at `1.59 kHz`, rolling off at `-20 dB/dec` toward `-90°`.
 3. **Series RLC Resonant Peak / Low-Pass (`f0 ≈ 5.0 kHz`)**:
    - `L = 10 mH`, `C = 100 nF`, `R_series = 100 Ω` (`Q ≈ 3.16`, take output across `C` for peaking low-pass or across `R` for bandpass peaking at `0 dB`!).
+   - Across `C`, expect a peak of about `+10 dB`, phase passing `-90°` at `f0`, then `-40 dB/dec` toward `-180°`. For high-Q circuits lower the drive from `50%` to `20% – 30%` to keep the ADC from clipping.
 
 ## Build & Flash
 
