@@ -10,7 +10,7 @@ Real-time analog frequency response analyzer (`dsp/ch01-bode-disco`) built on **
   - Adaptive settle (`>= 1024` samples = `21.3 ms`, clearing DMA double-buffer + WM8994 pipeline group delay) followed by a periodic Hann-windowed exact-cycle I/Q correlation on **Left (`L` = Reference)** and **Right (`R` = DUT Output)** (`H(jω) = Y(jω) / X(jω)`).
   - Dividing `R / L` inherently cancels TX/RX codec latency (~47 samples) and source frequency amplitude droop, while **Through Calibration** (`L == R`) removes analog channel gain/phase mismatch.
 - **WM8994 Full-Duplex Linear Audio Path** ([app_bode.c](Core/Src/app_bode.c)):
-  - `SAI1_Block_A` Master TX (`CN13`, 48 kHz, `BLOCK_SIZE = 256` frames / `5.33 ms`) paired with `SAI1_Block_B` Slave RX (`CN14`, circular DMA).
+  - `SAI1_Block_A` Master TX (`CN7`, 48 kHz, `BLOCK_SIZE = 256` frames / `5.33 ms`) paired with `SAI1_Block_B` Slave RX (`CN6`, circular DMA).
   - Overrides ST BSP defaults on `IN1L`/`IN1R` (`0x18`/`0x1A = 0x010B`, `0x29`/`0x2A = 0x0020`, `0x410 = 0x0000`, `0x440 = 0x0000`, `0x400`/`0x401 = 0x01C0`) to disable the `+30 dB` boost, eliminate internal mixer loopback, turn off DRC/HPF, and restore flat `~25 kΩ` Line-In input impedance.
 - **Zero-Flicker 800×480 DSI LCD UI** ([bode_ui.c](Core/Src/bode_ui.c)):
   - Dual stacked 3-decade logarithmic grids (`20–20k Hz`), incremental column-slice trace redraw with `±180°` phase wrap handling, peak / `-3 dB` summary footer, and `CLIP!` / `REF LOW!` health alerts.
@@ -36,20 +36,20 @@ Real-time analog frequency response analyzer (`dsp/ch01-bode-disco`) built on **
 Connect two standard **3.5 mm TRS stereo cables** cleanly to a small breadboard (or TRS breakout adapters):
 
 ```text
-CN13 (Green Audio OUT, both L & R carry identical sine excitation)
-  ├──► Tip (or Ring) ──┬──► CN14 Tip  (Line-In Left  = Reference X)
-  │                    └──► [ DUT IN ] ──► DUT OUT ──► CN14 Ring (Line-In Right = DUT Y)
-  └──► Sleeve (GND) ────────┴────────────────────────────────────────┴──► CN14 Sleeve (GND)
+CN7 (Green Audio OUT, both L & R carry identical sine excitation)
+  ├──► Tip (or Ring) ──┬──► CN6 Tip  (Line-In Left  = Reference X)
+  │                    └──► [ DUT IN ] ──► DUT OUT ──► CN6 Ring (Line-In Right = DUT Y)
+  └──► Sleeve (GND) ────────┴────────────────────────────────────────┴──► CN6 Sleeve (GND)
 ```
 
 > **Impedance & Load Note**:
 > - WM8994 `IN1L` / `IN1R` Line-In presents **`~25 kΩ`** input resistance at `0 dB` gain (`0x29/0x2A = 0x0020`).
-> - Keep `CN13` headphone output load (`DUT || 25 kΩ`) comfortably above **`100 Ω`** (`1 kΩ – 10 kΩ` resistor networks work best) so the headphone amplifier stays completely linear.
+> - Keep `CN7` headphone output load (`DUT || 25 kΩ`) comfortably above **`100 Ω`** (`1 kΩ – 10 kΩ` resistor networks work best) so the headphone amplifier stays completely linear.
 
 ### Recommended Test Circuits
 
 1. **Through Calibration (verify `0.0 dB`, `0.0°` flat line first)**:
-   - Wire **CN13 Tip** directly to **both** `CN14 Tip (L)` and `CN14 Ring (R)`.
+   - Wire **CN7 Tip** directly to **both** `CN6 Tip (L)` and `CN6 Ring (R)`.
    - Trigger **Through Cal** (`c` over UART or hold Blue `USER` button `>= 1.2 s`).
 2. **1st-Order RC Low-Pass (`fc ≈ 1.59 kHz`)**:
    - `R = 1 kΩ`, `C = 100 nF` (`0.1 µF`) -> expect `-3.0 dB` and `-45°` at `1.59 kHz`, rolling off at `-20 dB/dec` toward `-90°`.

@@ -25,10 +25,10 @@ Audio is processed in blocks of 256 stereo frames (5.33 ms), with one 7-stage DF
 - **Board**: STMicroelectronics **STM32F769I-DISCO** (STM32F769NIH6, ARM Cortex-M7 @ 216 MHz)
 - **Display & Touch**: 4-inch **800×480 MIPI-DSI LCD** (`OTM8009A`/`NT35510`) + **FT6x06 capacitive touchscreen**
 - **Audio Input** (auto-switching):
-  - **3.5 mm Line-In jack** (`CN14` / `AUDIO IN`, true stereo) via WM8994 ADC → `SAI1_Block_B`
+  - **3.5 mm Line-In jack** (`CN6`, true stereo) via WM8994 ADC → `SAI1_Block_B`
   - **Onboard stereo PDM MEMS microphones** via `DFSDM1` (mixed to mono)
   - Automatically switches to **Line-In** when signal exceeds `-36 dBFS` for ~96 ms, and falls back to **PDM Mic** after ~3 s of silence (or override with `INPUT` button / UART `i`).
-- **Audio Output**: **3.5 mm headphone jack** (`CN13` / `AUDIO OUT`) via WM8994 DAC (`SAI1_Block_A`, default volume `60`)
+- **Audio Output**: **3.5 mm headphone jack** (`CN7`) via WM8994 DAC (`SAI1_Block_A`, default volume `60`)
 - **Serial Console**: **USART1** via ST-LINK Virtual COM Port (`115200 8N1`)
 
 ## Build & Flash

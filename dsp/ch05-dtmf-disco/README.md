@@ -4,7 +4,7 @@
 
 Real-time DTMF decoder (`dsp/ch05-dtmf-disco`) implementing Chapter 5's **7+7-channel streaming Goertzel** algorithm at **8 kHz** (`N = 205`, 50% overlap / 102-sample hop) with an **800×480 DSI LCD UI** on the STM32F769I-DISCO board:
 
-- **Audio front-end**: 8 kHz capture from onboard stereo PDM microphones (`DFSDM1`) or 3.5 mm Line-In (`SAI1_Block_B` auto/manual switch), optional headphone monitor pass-through (`CN13`), and `DWT->CYCCNT` cycle benchmarking (`BLOCK_SIZE = 128`, 16.0 ms/block).
+- **Audio front-end**: 8 kHz capture from onboard stereo PDM microphones (`DFSDM1`) or 3.5 mm Line-In (`SAI1_Block_B` auto/manual switch), optional headphone monitor pass-through (`CN7`), and `DWT->CYCCNT` cycle benchmarking (`BLOCK_SIZE = 128`, 16.0 ms/block).
 - **DTMF Goertzel decoder** ([dtmf_decoder.c](Core/Src/dtmf_decoder.c)):
   - 7 fundamental frequencies (`697, 770, 852, 941` Hz low group + `1209, 1336, 1477` Hz high group) and their 7 second harmonics (`1394..2954` Hz).
   - ITU-T Q.24-inspired level, selectivity (≥ 8 dB), twist (≤ 10 dB), energy-dominance (≥ 45%), toggleable 2nd-harmonic speech rejection (≤ −6 dB), and 2-hop debounce/inter-digit pause tracking.

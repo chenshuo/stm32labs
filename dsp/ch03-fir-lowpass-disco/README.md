@@ -15,8 +15,8 @@ In addition, press **`e`** over UART to switch FIR implementations on the fly an
 
 ## Hardware
 
-- **Input** (switches automatically, or press `i`): onboard stereo PDM microphones, or the 3.5 mm Line-In jack (`CN14`) when its signal exceeds about `-36 dBFS`.
-- **Output**: 3.5 mm headphone jack (`CN13`). Wear headphones to avoid acoustic feedback.
+- **Input** (switches automatically, or press `i`): onboard stereo PDM microphones, or the 3.5 mm Line-In jack (`CN6`) when its signal exceeds about `-36 dBFS`.
+- **Output**: 3.5 mm headphone jack (`CN7`). Wear headphones to avoid acoustic feedback.
 
 ## Regenerating Coefficients
 

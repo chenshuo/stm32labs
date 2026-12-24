@@ -379,7 +379,7 @@ void app_reverb_init(void)
 
     printf("\n\n=== STM32F769I-DISCO Chapter 4 Schroeder IIR Reverb (22.05 kHz Stereo) ===\n");
     printf("fs=22050 Hz, B=%u (5.80 ms/block), zero SDRAM used\n", (unsigned)BLOCK_SIZE);
-    printf("PLEASE WEAR HEADPHONES (3.5 mm jack CN13)!\n");
+    printf("PLEASE WEAR HEADPHONES (3.5 mm jack CN7)!\n");
 
     reverb_init(&g_reverb);
     reverb_set_rt60(&g_reverb, k_rt60_presets[g_rt60_idx]);

@@ -209,8 +209,8 @@ void BSP_AUDIO_OUT_Error_CallBack(void)
 static void print_help(void)
 {
     printf("\n=== STM32F769I-DISCO Chapter 1 Bode Plotter (20 Hz - 20 kHz) ===\n");
-    printf("Wiring: CN13 (OUT) -> Reference L (CN14 Tip) + DUT Input\n");
-    printf("        DUT Output -> DUT R (CN14 Ring), Shared GND (CN14 Sleeve)\n");
+    printf("Wiring: CN7 (OUT) -> Reference L (CN6 Tip) + DUT Input\n");
+    printf("        DUT Output -> DUT R (CN6 Ring), Shared GND (CN6 Sleeve)\n");
     printf("Commands (USART1 115200 8N1):\n");
     printf("  s / S   : Start or restart sweep from 20 Hz\n");
     printf("  p / Spc : Pause or resume (HOLD <-> LIVE)\n");

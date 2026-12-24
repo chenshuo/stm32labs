@@ -11,7 +11,7 @@ Real-time hardware lab for Chapter 9 (`dsp/ch09-sampling-disco`) on **STM32F769I
   - Zero DMA conflict with audio: `DFSDM` / `SAI1` use `DMA2` streams `0, 1, 4, 5`, while `DAC1` uses `DMA1_Stream5` and `ADC1` uses a lightweight 8 kHz `EOC` ISR.
 - **9B Real-Time 48 kHz Audio**:
   - **Input**: On-board stereo PDM MEMS microphones or 3.5 mm Line-In (`CN10`, automatic source switching or manual override).
-  - **Output**: 3.5 mm Headphone jack (`CN11`).
+  - **Output**: 3.5 mm Headphone jack (`CN7`).
 
 ## Five Interactive Modes
 

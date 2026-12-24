@@ -11,9 +11,9 @@ Audio is captured from the onboard stereo digital MEMS microphones (PDM via DFSD
 - **Board**: STMicroelectronics **STM32F769I-DISCO** (STM32F769NIH6, ARM Cortex-M7 @ 216 MHz, 25 MHz HSE, 16 MB external SDRAM)
 - **Audio Input** (auto-switching):
   - **Onboard stereo PDM MEMS microphones** via **DFSDM1** (`22.05 kHz`)
-  - **3.5 mm Line-In jack** (`CN14` / `AUDIO IN`) via **WM8994 ADC → SAI1_Block_B** (slave synchronous to `SAI1_Block_A`, circular DMA)
+  - **3.5 mm Line-In jack** (`CN6`) via **WM8994 ADC → SAI1_Block_B** (slave synchronous to `SAI1_Block_A`, circular DMA)
   - Automatically switches to **Line-In** when input signal exceeds `-36 dBFS` for ~93 ms, and falls back to **PDM Mic** after ~3 s of silence (or override manually via `i`).
-- **Audio Output**: **3.5 mm headphone jack** (`CN13` / `AUDIO OUT`) driven by the onboard **WM8994** codec via **SAI**
+- **Audio Output**: **3.5 mm headphone jack** (`CN7`) driven by the onboard **WM8994** codec via **SAI**
   - **Wear headphones** to avoid acoustic feedback between the microphones and speakers.
 - **Serial Console**: **USART1** via the onboard **ST-LINK Virtual COM Port** (`115200 8N1`)
 - **Onboard UI**:

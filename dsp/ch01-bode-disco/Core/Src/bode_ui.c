@@ -429,7 +429,7 @@ static void draw_static_chrome(const bode_engine_t *eng)
     fb_fill_rect(g_fb, FOOT_X, FOOT_Y, FOOT_W, FOOT_H, p->card);
     fb_draw_rect(g_fb, FOOT_X, FOOT_Y, FOOT_W, FOOT_H, p->border);
     fb_draw_text(g_fb, FOOT_X + 12U, FOOT_Y + 42U,
-                 "WIRE: CN13(OUT)->Ref(L)&DUT->CN14(L=Ref,R=DUT) | BTN:Pause/Cal | UART:s/c/k/d/t/+/-",
+                 "WIRE: CN7(OUT)->Ref(L)&DUT->CN6(L=Ref,R=DUT) | BTN:Pause/Cal | UART:s/c/k/d/t/+/-",
                  &Font12, p->muted, p->card);
 
     draw_header_badges(eng);

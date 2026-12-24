@@ -19,7 +19,7 @@ Real-time **32 kHz** time-domain pitch shifter, **YIN pitch detector**, and **ch
   - **Right panel**: Live YIN CMNDF curve $d'(\tau)$ with dashed `0.15` threshold and highlighted valley $\tau^*$.
   - Dual **DARK** and white print-ready **LIGHT** themes.
 - **Audio Input Auto-Switching**:
-  - Automatically switches between **3.5 mm Line-In (`CN11`)** and **onboard stereo PDM microphones** (`DFSDM1`), with WM8994 headphone monitoring on **3.5 mm Line-Out (`CN12`)** (default volume `60`).
+  - Automatically switches between **3.5 mm Line-In (`CN6`)** and **onboard stereo PDM microphones** (`DFSDM1`), with WM8994 headphone monitoring on **3.5 mm Line-Out (`CN7`)** (default volume `60`).
 
 ## Controls
 
