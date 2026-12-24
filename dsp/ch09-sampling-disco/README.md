@@ -7,10 +7,10 @@ Real-time hardware lab for Chapter 9 (`dsp/ch09-sampling-disco`) on **STM32F769I
 - **Board**: STM32F769I-DISCO (216 MHz Cortex-M7, WM8994 audio codec, 800×480 DSI LCD + FT6x06 touch)
 - **9A Physical Aliasing Loopback (Optional — 1 jumper wire on Arduino connector `CN14`)**:
   - Connect **`CN14` Pin `A1` (`PA4`, `DAC_OUT1` @ 180 kHz via `TIM6` + `DMA1_Stream5`)** directly to **`CN14` Pin `A0` (`PA6`, `ADC1_IN6` @ exact 8.000 kHz via `TIM2_TRGO` + `ADC_IRQHandler`)**.
-  - Automatic jumper detection (`HW:PA4` badge when AC RMS > 40 mV; falls back cleanly to exact 8 kHz undersampling simulation `SIM:8k` if no wire is attached).
+  - Automatic jumper detection (`HW:PA4` badge when the AC RMS at `PA6` exceeds `0.04` of half scale, about `66 mV` with a 3.3 V reference; falls back cleanly to exact 8 kHz undersampling simulation `SIM:8k` if no wire is attached).
   - Zero DMA conflict with audio: `DFSDM` / `SAI1` use `DMA2` streams `0, 1, 4, 5`, while `DAC1` uses `DMA1_Stream5` and `ADC1` uses a lightweight 8 kHz `EOC` ISR.
 - **9B Real-Time 48 kHz Audio**:
-  - **Input**: On-board stereo PDM MEMS microphones or 3.5 mm Line-In (`CN10`, automatic source switching or manual override).
+  - **Input**: On-board stereo PDM MEMS microphones or 3.5 mm Line-In (`CN6`, automatic source switching or manual override).
   - **Output**: 3.5 mm Headphone jack (`CN7`).
 
 ## Five Interactive Modes
@@ -22,6 +22,15 @@ Real-time hardware lab for Chapter 9 (`dsp/ch09-sampling-disco`) on **STM32F769I
 | `2` | **QUANT (9B)** | `48 kHz` | Real-time 4/5/6-bit uniform mid-tread quantization truncation showing strong correlated odd-harmonic distortion spurs across `0–24 kHz`. |
 | `3` | **DITHER (9B)** | `48 kHz` | Adds ±1 LSB triangular-PDF (TPDF) dither before quantization: harmonic distortion spurs vanish completely, replaced by a flat white noise floor. |
 | `4` | **NSHAPE (9B)** | `48 kHz` | TPDF dither + 1st-order error-feedback noise shaping ($H_n(z) = 1 - z^{-1}$): pushes quantization noise out of the shaded `0–4 kHz` audio band toward `24 kHz` at `+20 dB/dec`. |
+
+### Implementation Notes
+
+- **DAC (9A)**: 1024-point sine table with linear interpolation, about `2.26 Vpp` centered at mid-supply. The automatic sweep rises at `1 kHz/s` from `0.5` to `11.5 kHz`, then restarts.
+- **Alias readout (9A)**: strongest bin of the 512-point FFT, refined by parabolic interpolation in dB.
+- **Audio blocks (9B)**: 256 samples (`5.33 ms`); the display uses a 1024-point Hann FFT with exponential averaging (`alpha = 0.18`).
+- **INVERT filters**: second-order Butterworth low-pass at `3.5 kHz`, one before decimation and one after the hold. They are gentle, so strong input above 4 kHz still aliases.
+- **SQNR readout**: the theoretical `6.02 B + 1.76 dB` for a full-scale sine, not a measurement.
+- **Measured from exported WAV files** (1 kHz tone, 4 bits): compared with DITHER, NSHAPE lowers the `0–4 kHz` noise by about `10 dB` and raises the total `0–24 kHz` noise by about `3 dB`.
 
 ## Controls
 
