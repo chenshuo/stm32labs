@@ -7,13 +7,20 @@ Real-time **22.05 kHz** low-latency (`BLOCK_SIZE = 128`, `5.80 ms`) cascaded IIR
 - **Cascaded 5-Coefficient IIR Notch Bank (`notch_engine.c`)**:
   - Up to **6 cascaded 2nd-order DF2T notch slots** designed online via Chapter 4 eq. (`eq:notch`, matching `scipy.signal.iirnotch`), with selectable quality factor **`Q = 20 / 30 / 60`** (default `Q = 30`).
 - **Real-Time 512-pt FFT Howling Detector**:
-  - Evaluates narrowband peak prominence (`> 15 dB` over local background floor, `> -45 dBFS`, `> 6 dB` narrowband shoulder, `>= 6` consecutive frames ≈ `70 ms` persistence) on the post-notch spectrum (`300–9500 Hz`), refines $f_0$ via 3-point parabolic dB interpolation, and deploys a notch slot automatically within tens of milliseconds.
+  - Evaluates narrowband peak prominence (`> 15 dB` over local background floor, `> -45 dBFS`, `> 6 dB` narrowband shoulder, `>= 6` consecutive frames ≈ `70 ms` persistence) on the post-notch spectrum (`300–9500 Hz`), refines $f_0$ via 3-point parabolic dB interpolation, and deploys a notch slot automatically about 0.1 s after the peak appears.
+  - The FFT (Hann window) runs every 2 blocks (`11.6 ms`). Detection pauses for 8 frames (`~93 ms`) after a notch is inserted so the loop can settle, and a new peak within `±45 Hz` of an existing notch is merged into that slot.
 - **Safety Output Stage**:
   - Adjustable digital loop gain (`0.1x–16.0x`), soft limiter (`tanhf`), and 16-bit saturation (`__SSAT`).
   - **Safety Warning**: Connect a desktop speaker to 3.5 mm Line-Out for closed-loop acoustic feedback experiments — **do NOT wear in-ear headphones** during howling tests!
 - **800×480 Touchscreen UI (`notch_ui.c`, shared `dsp/common/fb_draw.h`)**:
   - Overlays **Pre-Notch (Input)** spectrum (amber) and **Post-Notch (Output)** spectrum (blue/cyan) across `0–10 kHz`, marking every locked notch slot with vertical dashed indicators and frequency tags.
   - Dual **DARK** and white print-ready **LIGHT** themes.
+
+## Suggested Experiment
+
+1. Connect a desktop speaker to the 3.5 mm output and set the gain low.
+2. Turn suppression off (`NHS:OFF`), point the board microphones at the speaker, and raise the gain with `GAIN +` until one peak shoots up and the speaker howls. Moving the board, or a hand between microphone and speaker, changes the howling frequency.
+3. Turn suppression on (`NHS:ON`). The peak is notched out; keep raising the gain and watch the next resonances being caught one by one, up to 6 slots.
 
 ## Controls
 

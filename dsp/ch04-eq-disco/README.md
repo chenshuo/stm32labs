@@ -6,6 +6,8 @@ This lab implements a real-time **48 kHz stereo 7-band IIR graphic/parametric eq
 
 Each band is a second-order IIR biquad section designed online using the **Robert Bristow-Johnson (RBJ) Audio EQ Cookbook** closed-form equations and executed via ARM CMSIS-DSP `arm_biquad_cascade_df2T_f32`. Dragging any slider on the touchscreen (or adjusting gains over UART) updates the 5 biquad coefficients in microseconds and redraws the exact composite magnitude response $|H(e^{j\omega})| = \prod_{k=0}^{6}|H_k(e^{j\omega})|$ in real time.
 
+Audio is processed in blocks of 256 stereo frames (5.33 ms), with one 7-stage DF2T cascade per channel.
+
 ## Bands
 
 | Band | Center Frequency | Filter Type | Q / Slope | Gain Range |
