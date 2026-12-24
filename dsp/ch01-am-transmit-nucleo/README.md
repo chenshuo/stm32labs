@@ -10,6 +10,15 @@ Companion hardware experiment for Chapter 1 (`dsp/ch01-am-transmit-nucleo`) demo
 
 The dual 12-bit DAC updates synchronously from a single 32-bit `DAC->DHR12RD` circular DMA stream paced by `TIM6` ($108\text{ MHz} / 27 = 4{,}000{,}000\text{ Hz}$). Because $f_s = 4.0\text{ MS/s}$, the first sampling image of a 540–900 kHz carrier lands above 3.1 MHz—completely outside the MW AM broadcast band (530–1700 kHz).
 
+### Implementation Notes
+
+- **Two rates.** The carrier runs at 4.000 MS/s (`TIM6` with `PSC = 0`, `ARR = 26`). The melody and envelope are updated once every 64 RF samples, i.e. at 62.5 kHz.
+- **DMA.** Each half-buffer holds 2048 packed words (512 us, or 110,592 CPU cycles at 216 MHz).
+- **Amplitude control.** After each half-buffer the oscillator states are scaled back onto the invariant ellipse `x^2 + y^2 - eps*x*y = 1 - eps^2/4`, which costs one `sqrtf()` per oscillator.
+- **Note envelope.** 5 ms linear attack, exponential decay with a time constant of 0.28 s, then a 12 ms time constant over the last 15% of the note so that repeated notes are heard separately.
+- **DAC codes.** `PA4 = 2048.5 + A_RF / (1 + m) * (1 + m * a[n]) * c[n]` and `PA5 = 2048.5 + A_AUD * a[n]`. Dividing by `1 + m` keeps the RF peak constant when the modulation depth changes.
+- **Output buffer.** The internal DAC buffer is too slow for a 540 kHz carrier, so it is off on `PA4`. The unbuffered output has a high impedance, and the input capacitance of a `1X` probe attenuates the carrier noticeably; use `10X` to reduce the loading.
+
 ## Hardware & Wiring
 
 - **Board**: STMicroelectronics **NUCLEO-F767ZI** (`STM32F767ZIT6` @ 216 MHz)

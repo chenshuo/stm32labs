@@ -35,6 +35,14 @@ On startup (and on pressing `r`), the firmware runs a Cortex-M7 `DWT->CYCCNT` **
   - **LD2** (blue, `PB7`): toggles on each USER button press
   - **LD3** (red, `PB14`): latches ON if a DAC DMA underrun occurs
 
+## Implementation Notes
+
+- **Sample clock.** `TIM6` runs with `PSC = 0`, `ARR = 2249` and triggers both DAC channels in hardware, so software latency adds no jitter. 48 kHz divides the 108 MHz timer clock exactly; 44.1 kHz does not.
+- **DMA.** A circular buffer of 2 x 128 packed words feeds `DAC->DHR12RD`. The half-transfer and transfer-complete interrupts each refill the half that has just been played.
+- **DAC codes.** Q31 output is converted with `(x31 >> 20) + 2048` and Q15 with `(x15 >> 4) + 2048`, then clamped to `0..4095`.
+- **Why the sine table has 16,384 entries.** A full-scale 12-bit sine has an amplitude of 2048 codes and is steepest at the zero crossing, where one table step changes the output by `2048 * 2*pi / N` codes. `N = 16384` gives 0.79 LSB, so no code is skipped; `N = 4096` would give 3.1 LSB. One quadrant (4096 entries, 8 KB) would be enough by symmetry, but the full 32 KB table keeps the code simple.
+- **Trigger jitter.** Square-wave edges can only fall on sample instants. At 20, 60, 100 or 1000 Hz the period is a whole number of samples and the edges are steady; at 440 Hz they move by up to one sample (20.8 us), while the average frequency stays exact.
+
 ## Build & Flash
 
 ```bash
