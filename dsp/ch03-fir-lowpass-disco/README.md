@@ -13,6 +13,11 @@ In addition, press **`e`** over UART to switch FIR implementations on the fly an
 - `CMSIS_Q15` (`arm_fir_q15`, Armv7E-M 16-bit SIMD `SMLALD` with 64-bit accumulator)
 - `NAIVE_C` (straightforward C loop)
 
+## Hardware
+
+- **Input** (switches automatically, or press `i`): onboard stereo PDM microphones, or the 3.5 mm Line-In jack (`CN14`) when its signal exceeds about `-36 dBFS`.
+- **Output**: 3.5 mm headphone jack (`CN13`). Wear headphones to avoid acoustic feedback.
+
 ## Regenerating Coefficients
 
 ```bash

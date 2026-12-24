@@ -45,6 +45,18 @@ Press the blue **USER** button (or `D` over UART) to step through 7 curated osci
 | `r` | Re-run Cortex-M7 DWT cycle benchmark (`FIR 31/63/127` vs `IIR 4th-order`) |
 | `p` / `h` | Print current configuration & cycles / show help |
 
+### Demo Sequence
+
+| Demo | CH1 (`PA4`) | CH2 (`PA5`) | Input | What to look for |
+| --- | --- | --- | --- | --- |
+| 1 | `Remez-63` | `Elliptic-4` | 100 Hz square | Symmetric vs. one-sided ringing |
+| 2 | `Remez-63` | `Elliptic-4` | 400 + 1200 + 2000 Hz | Waveform skew caused by phase alone |
+| 3 | `Remez-63` | `MinPhase-64` | 100 Hz square | Pre-ringing comes from linear phase, not from FIR filters as such |
+| 4 | `Rect-71` | `Hann-63` | 100 Hz square | Gibbs overshoot vs. a tapered window |
+| 5 | `Rect-127` | `Hann-63` | 100 Hz square | More taps give faster ringing, not less overshoot |
+| 6 | `Remez-63` | `Elliptic-4` | 100 Hz impulse | `h[n]` seen directly |
+| 7 | `Remez-63` | `Bessel-4` | 100 Hz square | An IIR filter with nearly flat group delay |
+
 ## Oscilloscope Captures
 
 - **Demo 1 — 100 Hz Square Wave Step Response** (DC-coupled, 500 mV/div, 2.00 ms/div):
