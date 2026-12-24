@@ -11,7 +11,7 @@ Examples:
   # Real audio shifted up +5 semitones with WSOLA
   python3 render_wav.py voice.wav ch10_shift.png --theme light --mode shift --semi 5 --out-wav voice_up5.wav
 
-  # Compare WSOLA vs naive Fairbanks OLA on a 440 Hz tone
+  # Compare WSOLA vs naive Fairbanks OLA on a 470 Hz tone
   python3 render_wav.py synth:470 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
 """
 
