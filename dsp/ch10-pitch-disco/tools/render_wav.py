@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-Render a pixel-exact 800x480 STM32F769I-DISCO Ch9 Pitch Shifter & Auto-Tune
+Render a pixel-exact 800x480 STM32F769I-DISCO Ch10 Pitch Shifter & Auto-Tune
 screenshot (PNG) — and optionally export the real-time shifted/auto-tuned WAV —
 from any .wav/.flac/.mp3 file or built-in Chapter 10.5.2 test melody.
 
 Examples:
   # Chapter 10.5.2 out-of-tune 4-note melody (C4, D4+45c, E4-40c, C4) -> Auto-Tune
-  python3 render_wav.py synth:autotune ch09_atune_light.png --theme light --mode autotune --out-wav atune.wav
+  python3 render_wav.py synth:autotune ch10_atune_light.png --theme light --mode autotune --out-wav atune.wav
 
   # Real audio shifted up +5 semitones with WSOLA
-  python3 render_wav.py voice.wav ch09_shift.png --theme light --mode shift --semi 5 --out-wav voice_up5.wav
+  python3 render_wav.py voice.wav ch10_shift.png --theme light --mode shift --semi 5 --out-wav voice_up5.wav
 
   # Compare WSOLA vs naive Fairbanks OLA on a 440 Hz tone
-  python3 render_wav.py synth:440 ch09_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
+  python3 render_wav.py synth:440 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
 """
 
 import argparse
@@ -44,11 +44,11 @@ TARGET_FS = 32000
 
 
 def synthesize_f32(spec: str, fs: int) -> bytes:
-    """Synthesize 'synth:autotune' (Ch9.5.2 detuned C4-D4-E4-C4) or 'synth:<hz>'."""
+    """Synthesize 'synth:autotune' (Ch10.5.2 detuned C4-D4-E4-C4) or 'synth:<hz>'."""
     body = spec[len("synth:") :]
     samples = []
     if body == "autotune":
-        # Exact Ch9.5.2 detuned 4-note harmonic melody (0.85 s/note -> ~3.4 s across plot)
+        # Exact Ch10.5.2 detuned 4-note harmonic melody (0.85 s/note -> ~3.4 s across plot)
         notes_midi = [60.0, 62.45, 63.60, 60.0]
         note_dur = 0.85
         gap_dur = 0.06
@@ -89,7 +89,7 @@ def synthesize_f32(spec: str, fs: int) -> bytes:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render STM32F769I-DISCO Ch9 Pitch & Auto-Tune PNG/WAV")
+    ap = argparse.ArgumentParser(description="Render STM32F769I-DISCO Ch10 Pitch & Auto-Tune PNG/WAV")
     ap.add_argument("input_audio", help="Input .wav/.flac/.mp3 path, or 'synth:autotune' / 'synth:440'")
     ap.add_argument("output_png", type=Path, help="Output 800x480 PNG screenshot path")
     ap.add_argument("--theme", choices=["light", "dark"], default="light",
@@ -108,7 +108,7 @@ def main() -> int:
     args = ap.parse_args()
 
     sim_bin = compile_host_sim(
-        "ch09_sim_host",
+        "ch10_sim_host",
         sources=[
             TOOLS_DIR / "sim_host.c",
             PROJ_DIR / "Core" / "Src" / "pitch_engine.c",

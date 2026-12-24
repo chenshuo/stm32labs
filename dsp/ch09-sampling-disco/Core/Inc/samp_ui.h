@@ -8,9 +8,9 @@
 typedef enum {
     SAMP_UI_EVT_NONE = 0,
     SAMP_UI_EVT_CYCLE_MODE,     /* Button 0: ALIAS -> INVERT -> QUANT -> DITHER -> NSHAPE */
-    SAMP_UI_EVT_BTN1,           /* Button 1: FREQ - (8A) or BITS 4/5/6 (8B) */
-    SAMP_UI_EVT_BTN2,           /* Button 2: FREQ + (8A) or INPUT AUTO/MIC/LINE (8B) */
-    SAMP_UI_EVT_BTN3,           /* Button 3: SWEEP ON/OFF (8A) or MON ON/MUTE (8B) */
+    SAMP_UI_EVT_BTN1,           /* Button 1: FREQ - (9A) or BITS 4/5/6 (9B) */
+    SAMP_UI_EVT_BTN2,           /* Button 2: FREQ + (9A) or INPUT AUTO/MIC/LINE (9B) */
+    SAMP_UI_EVT_BTN3,           /* Button 3: SWEEP ON/OFF (9A) or MON ON/MUTE (9B) */
     SAMP_UI_EVT_TOGGLE_FREEZE,  /* Button 4: FREEZE / RESUME */
     SAMP_UI_EVT_TOGGLE_THEME    /* Button 5: DARK / LIGHT */
 } samp_ui_evt_t;

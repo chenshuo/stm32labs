@@ -1,5 +1,5 @@
 /*
- * Host simulator for Ch9 Real-Time Pitch Shifter, YIN & Auto-Tune (STM32F769I-DISCO).
+ * Host simulator for Ch10 Real-Time Pitch Shifter, YIN & Auto-Tune (STM32F769I-DISCO).
  *
  * Compiles the exact same pitch_engine.c, pitch_ui.c, dsp/common/fb_draw.h,
  * and ST sFONT tables natively on Linux/macOS to produce both a pixel-exact

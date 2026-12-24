@@ -12,7 +12,7 @@ Real-time **32 kHz** time-domain pitch shifter, **YIN pitch detector**, and **ch
     - **`SHIFT`**: Constant manual shift from **`-12` to `+12` semitones** in 1-semitone steps (preserving speed & duration).
     - **`ATUNE`**: Live chromatic **Auto-Tune** — tracks $f_0(t)$ via YIN and continuously pulls pitch onto the nearest 12-TET semitone (`Δs = round(m) - m`).
     - **`HARM`**: 50% dry + 50% pitch-shifted harmony mix.
-- **Real-Time YIN Pitch Detector (`§9.5`)**:
+- **Real-Time YIN Pitch Detector (`§10.5`)**:
   - 2× decimated (`16 kHz`, `W = 256`, `τ ∈ [13, 200]` → `80–1230 Hz`) difference function $d(\tau)$ and CMNDF $d'(\tau)$ with `0.15` threshold + 3-point parabolic lag interpolation.
 - **800×480 Touchscreen UI (`pitch_ui.c`, shared `dsp/common/fb_draw.h`)**:
   - **Left panel**: Live scrolling pitch trajectory $f_0(t)$ (`~3.8 s`, dashed amber = raw input, solid blue/cyan = shifted/auto-tuned output) on a 2-octave 12-TET semitone grid.
@@ -63,13 +63,13 @@ Compiles the **exact same** `Core/Src/pitch_engine.c`, `Core/Src/pitch_ui.c`, sh
 
 ```bash
 # Reproduce Chapter 10.5.2 out-of-tune 4-note melody (C4, D4+45c, E4-40c, C4) -> Auto-Tune
-python3 tools/render_wav.py synth:autotune ch09_atune_light.png --theme light --mode autotune --out-wav atune.wav
+python3 tools/render_wav.py synth:autotune ch10_atune_light.png --theme light --mode autotune --out-wav atune.wav
 
 # Shift real speech/music up +5 semitones with WSOLA
-python3 tools/render_wav.py input.wav ch09_shift.png --theme light --mode shift --semi 5 --out-wav shifted.wav
+python3 tools/render_wav.py input.wav ch10_shift.png --theme light --mode shift --semi 5 --out-wav shifted.wav
 
 # Compare naive Fairbanks OLA vs. WSOLA
-python3 tools/render_wav.py synth:440 ch09_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
+python3 tools/render_wav.py synth:440 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
 ```
 
 ### 2. Live Board SWD Framebuffer Capture (`../common/dump_fb.py`)

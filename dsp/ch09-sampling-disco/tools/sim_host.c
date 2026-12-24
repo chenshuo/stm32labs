@@ -1,5 +1,5 @@
 /*
- * Host simulator for Ch8 Sampling, Aliasing & Quantization (STM32F769I-DISCO).
+ * Host simulator for Ch9 Sampling, Aliasing & Quantization (STM32F769I-DISCO).
  *
  * Compiles the exact same samp_engine.c, samp_ui.c, dsp/common/fb_draw.h,
  * dsp/common/host_rfft.h, and ST sFONT tables natively on Linux/macOS to
@@ -31,11 +31,11 @@ static void usage(const char *prog)
 {
     fprintf(stderr,
             "Usage: %s --out <fb_argb8888.bin> [options]\n"
-            "  --in <f32_mono_48k>               Input audio (required for 8B modes)\n"
+            "  --in <f32_mono_48k>               Input audio (required for 9B modes)\n"
             "  --out-f32 <path>                  Optional processed 48 kHz float32 output\n"
             "  --mode alias|invert|quant|dither|nshape (default: alias)\n"
-            "  --freq <hz>                       8A DAC input frequency (default: 6000)\n"
-            "  --bits <4|5|6>                    8B quantizer word length (default: 4)\n"
+            "  --freq <hz>                       9A DAC input frequency (default: 6000)\n"
+            "  --bits <4|5|6>                    9B quantizer word length (default: 4)\n"
             "  --theme dark|light                Color theme (default: light)\n"
             "  --input line|mic                  Input badge label (default: line)\n"
             "  --frozen                          Show FROZEN status badge\n",
@@ -94,7 +94,7 @@ int main(int argc, char **argv)
         samp_engine_analyze_alias(&g_eng, NULL);
     } else {
         if (!in_path) {
-            fprintf(stderr, "Error: --in is required for 8B mode '%s'\n",
+            fprintf(stderr, "Error: --in is required for 9B mode '%s'\n",
                     k_samp_mode_short[mode]);
             return 1;
         }

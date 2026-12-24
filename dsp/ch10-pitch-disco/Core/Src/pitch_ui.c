@@ -172,7 +172,7 @@ static void draw_topbar(const pitch_ui_state_t *st)
     fb_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
     fb_hline(fb, 0, 44, FB_UI_W, p->border);
 
-    fb_draw_text(fb, 14, 12, "Ch9: Real-Time Pitch & Auto-Tune", &Font20, p->text, p->topbar);
+    fb_draw_text(fb, 14, 12, "Ch10: Realtime Pitch & Auto-Tune", &Font20, p->text, p->topbar);
 
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
     fb_fill_rect(fb, 474, 8, 96, 28, in_col);

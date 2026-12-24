@@ -12,11 +12,11 @@
 #endif
 
 const char *const k_samp_mode_names[SAMP_MODE_COUNT] = {
-    "8A: Physical Aliasing (fs=8kHz)",
-    "8B: (-1)^m Spectral Inversion",
-    "8B: Quantization Truncation",
-    "8B: Quantization + TPDF Dither",
-    "8B: 1st-Order Noise Shaping"
+    "9A: Physical Aliasing (fs=8kHz)",
+    "9B: (-1)^m Spectral Inversion",
+    "9B: Quantization Truncation",
+    "9B: Quantization + TPDF Dither",
+    "9B: 1st-Order Noise Shaping"
 };
 
 const char *const k_samp_mode_short[SAMP_MODE_COUNT] = {

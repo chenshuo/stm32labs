@@ -74,7 +74,7 @@ static uint8_t              g_muted = 0;
 static uint8_t              g_frozen = 0;
 static fb_theme_t           g_theme = FB_THEME_DARK;
 
-/* 8A physical DAC1 (PA4) -> ADC1 (PA6) buffers */
+/* 9A physical DAC1 (PA4) -> ADC1 (PA6) buffers */
 static uint16_t          g_dac_buf[DAC_BUF_LEN];
 static float             g_sine_lut[DAC_LUT_N];
 static uint32_t          g_dac_phase = 0;
@@ -129,7 +129,7 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
 void BSP_AUDIO_IN_Error_CallBack(void)  { BSP_LED_On(LED_RED); }
 void BSP_AUDIO_OUT_Error_CallBack(void) { BSP_LED_On(LED_RED); }
 
-/* ---- 8A Bare-Metal DAC1 (PA4 @ 180 kHz) + ADC1 (PA6 @ 8 kHz) ---- */
+/* ---- 9A Bare-Metal DAC1 (PA4 @ 180 kHz) + ADC1 (PA6 @ 8 kHz) ---- */
 
 static inline void dac_update_phase_inc(float freq_hz)
 {
@@ -347,11 +347,11 @@ static samp_ui_state_t make_ui_state(void)
 
 static void print_help(void)
 {
-    printf("\n--- Ch8 Sampling, Aliasing & Quantization CLI ---\n");
-    printf("  0..4 : Mode (0=ALIAS 8A, 1=INVERT, 2=QUANT, 3=DITHER, 4=NSHAPE)\n");
-    printf("  [ / ]: 8A DAC frequency -500 Hz / +500 Hz (500..11500 Hz)\n");
-    printf("  s    : Toggle 8A auto-sweep\n");
-    printf("  b    : Cycle 8B quantizer bits (4 / 5 / 6 bit)\n");
+    printf("\n--- Ch9 Sampling, Aliasing & Quantization CLI ---\n");
+    printf("  0..4 : Mode (0=ALIAS 9A, 1=INVERT, 2=QUANT, 3=DITHER, 4=NSHAPE)\n");
+    printf("  [ / ]: 9A DAC frequency -500 Hz / +500 Hz (500..11500 Hz)\n");
+    printf("  s    : Toggle 9A auto-sweep\n");
+    printf("  b    : Cycle 9B quantizer bits (4 / 5 / 6 bit)\n");
     printf("  i    : Cycle audio input (AUTO / MIC / LINE)\n");
     printf("  m    : Toggle headphone monitor mute\n");
     printf("  f    : Freeze / resume display\n");
@@ -366,7 +366,7 @@ static void print_status(void)
     float budget = (float)SystemCoreClock * ((float)BLOCK_SIZE / SAMP_AUDIO_FS);
     float cpu_pct = (budget > 0.0f) ? (100.0f * (float)g_last_cycles / budget) : 0.0f;
     if (g_samp.mode == SAMP_MODE_ALIAS) {
-        printf("[SAMP] 8A ALIAS (%s) | fin=%.0f Hz -> theory=%.0f Hz, meas=%.1f Hz (%.1f dB) | sweep=%u | ovr=%lu\n",
+        printf("[SAMP] 9A ALIAS (%s) | fin=%.0f Hz -> theory=%.0f Hz, meas=%.1f Hz (%.1f dB) | sweep=%u | ovr=%lu\n",
                g_samp.hw_jumper_ok ? "HW PA4->PA6" : "SIM",
                (double)g_samp.dac_freq_hz,
                (double)g_samp.alias_theory_hz,
@@ -375,7 +375,7 @@ static void print_status(void)
                (unsigned)g_samp.auto_sweep,
                (unsigned long)g_overruns);
     } else {
-        printf("[SAMP] 8B %s | bits=%u | in=%s | vol=%u%s | cpu=%.1f%% | ovr=%lu\n",
+        printf("[SAMP] 9B %s | bits=%u | in=%s | vol=%u%s | cpu=%.1f%% | ovr=%lu\n",
                k_samp_mode_names[g_samp.mode],
                (unsigned)g_samp.bits,
                g_active_linein ? "LINE" : "MIC",
@@ -567,8 +567,8 @@ void app_sampling_init(void)
     dwt_cycle_counter_init();
 
     printf("\n\n=== STM32F769I-DISCO Chapter 9: Sampling, Aliasing & Quantization ===\n");
-    printf("8A: Connect CN14 A1 (PA4 DAC1 @ 180kHz) <-> A0 (PA6 ADC1 @ 8kHz), or run SIM fallback\n");
-    printf("8B: 48 kHz real-time (-1)^m inversion, 4-6 bit truncation, TPDF dither & noise shaping\n");
+    printf("9A: Connect CN14 A1 (PA4 DAC1 @ 180kHz) <-> A0 (PA6 ADC1 @ 8kHz), or run SIM fallback\n");
+    printf("9B: 48 kHz real-time (-1)^m inversion, 4-6 bit truncation, TPDF dither & noise shaping\n");
     print_help();
 
     if (BSP_SDRAM_Init() != SDRAM_OK) Error_Handler();
