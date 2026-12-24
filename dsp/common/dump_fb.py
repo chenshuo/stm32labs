@@ -2,7 +2,7 @@
 """
 Capture a pixel-exact 800x480 PNG screenshot directly from a connected
 STM32F769I-DISCO board's LTDC SDRAM framebuffer (0xC0000000, ARGB8888)
-over ST-LINK SWD — works with ALL DISCO LCD labs (Ch4 EQ, Ch6 FFT, Ch7 Spectrogram).
+over ST-LINK SWD — works with ALL DISCO LCD labs (Ch4 EQ, Ch7 FFT, Ch8 Spectrogram).
 
 Requires STM32_Programmer_CLI in PATH (or pass --from-bin for an existing raw dump
 created with GDB `dump binary memory fb.bin 0xC0000000 0xC0177000` or OpenOCD).

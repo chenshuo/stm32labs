@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Render a pixel-exact 800x480 STM32F769I-DISCO Ch6 FFT Analyzer screenshot (PNG)
+Render a pixel-exact 800x480 STM32F769I-DISCO Ch7 FFT Analyzer screenshot (PNG)
 from any .wav / .flac / .mp3 file (or built-in synthetic test tone) on Linux/macOS.
 
 Compiles and runs the exact same C DSP (fft_analyzer.c), framebuffer UI (fft_ui.c),
@@ -10,10 +10,10 @@ the STM32 board, supporting both:
   --theme dark    Dark-slate palette (default LCD look)
 
 Examples:
-  python3 render_wav.py poem.flac ch06_light.png --theme light --fft 2048 --start 0.5 --duration 1.2
-  python3 render_wav.py guitar.wav ch06_log.png --theme light --scale log --peak hold
-  python3 render_wav.py synth:440 ch06_rect_vs_hann.png --theme light --win rect --fft 1024
-  python3 render_wav.py synth:square:440 ch06_thd.png --theme light --win hann --fft 2048
+  python3 render_wav.py poem.flac ch07_light.png --theme light --fft 2048 --start 0.5 --duration 1.2
+  python3 render_wav.py guitar.wav ch07_log.png --theme light --scale log --peak hold
+  python3 render_wav.py synth:440 ch07_rect_vs_hann.png --theme light --win rect --fft 1024
+  python3 render_wav.py synth:square:440 ch07_thd.png --theme light --win hann --fft 2048
 """
 
 import argparse
@@ -73,7 +73,7 @@ def synthesize_f32(spec: str, fs: int, duration_sec: float) -> bytes:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render STM32F769I-DISCO Ch6 FFT Analyzer PNG from audio")
+    ap = argparse.ArgumentParser(description="Render STM32F769I-DISCO Ch7 FFT Analyzer PNG from audio")
     ap.add_argument("input_audio", help="Input .wav/.flac/.mp3 path, or 'synth:440' / 'synth:square:440'")
     ap.add_argument("output_png", type=Path, help="Output 800x480 PNG screenshot path")
     ap.add_argument("--theme", choices=["light", "dark"], default="light",
@@ -95,7 +95,7 @@ def main() -> int:
     args = ap.parse_args()
 
     sim_bin = compile_host_sim(
-        "ch06_sim_host",
+        "ch07_sim_host",
         sources=[
             TOOLS_DIR / "sim_host.c",
             PROJ_DIR / "Core" / "Src" / "fft_analyzer.c",

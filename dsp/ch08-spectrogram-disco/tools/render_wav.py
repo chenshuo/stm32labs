@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Render a pixel-exact 800x480 STM32F769I-DISCO Ch7 Spectrogram screenshot (PNG)
+Render a pixel-exact 800x480 STM32F769I-DISCO Ch8 Spectrogram screenshot (PNG)
 from any .wav / .flac / .mp3 audio file on Linux/macOS — no camera required!
 
 Compiles and runs the exact same C DSP (spec_engine.c), framebuffer UI (spec_ui.c),
@@ -9,9 +9,9 @@ and ST sFONT bitmaps used on the STM32 board, supporting both:
   --theme dark    Dark-slate + Inferno palette (default LCD look)
 
 Examples:
-  python3 render_wav.py poem.wav ch07_light.png --theme light --fft 512
-  python3 render_wav.py poem.flac ch07_log.png --theme light --scale log --fft 1024
-  python3 render_wav.py noisy.wav ch07_dn.png --theme light --noise-sec 0.5 --denoise --out-wav clean.wav
+  python3 render_wav.py poem.wav ch08_light.png --theme light --fft 512
+  python3 render_wav.py poem.flac ch08_log.png --theme light --scale log --fft 1024
+  python3 render_wav.py noisy.wav ch08_dn.png --theme light --noise-sec 0.5 --denoise --out-wav clean.wav
 """
 
 import argparse
@@ -41,7 +41,7 @@ TARGET_FS = 22050
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render STM32F769I-DISCO Ch7 Spectrogram PNG from audio")
+    ap = argparse.ArgumentParser(description="Render STM32F769I-DISCO Ch8 Spectrogram PNG from audio")
     ap.add_argument("input_audio", type=Path, help="Input .wav / .flac / .mp3 file")
     ap.add_argument("output_png", type=Path, help="Output 800x480 PNG screenshot path")
     ap.add_argument("--theme", choices=["light", "dark"], default="light",
@@ -52,7 +52,7 @@ def main() -> int:
                     help="Frequency axis scale (default: lin)")
     ap.add_argument("--input", dest="input_badge", choices=["line", "mic"], default="line",
                     help="Input source badge shown on top bar (default: line)")
-    ap.add_argument("--denoise", action="store_true", help="Enable 7B spectral subtraction denoiser")
+    ap.add_argument("--denoise", action="store_true", help="Enable 8B spectral subtraction denoiser")
     ap.add_argument("--noise-sec", type=float, default=None,
                     help="Learn noise profile over the first <sec> seconds before denoising")
     ap.add_argument("--frozen", action="store_true", help="Show FROZEN badge instead of LIVE")
@@ -63,7 +63,7 @@ def main() -> int:
     args = ap.parse_args()
 
     sim_bin = compile_host_sim(
-        "ch07_sim_host",
+        "ch08_sim_host",
         sources=[
             TOOLS_DIR / "sim_host.c",
             PROJ_DIR / "Core" / "Src" / "spec_engine.c",

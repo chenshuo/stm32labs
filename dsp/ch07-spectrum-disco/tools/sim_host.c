@@ -1,5 +1,5 @@
 /*
- * Host simulator for Ch6 Real-Time FFT Spectrum Analyzer (STM32F769I-DISCO).
+ * Host simulator for Ch7 Real-Time FFT Spectrum Analyzer (STM32F769I-DISCO).
  *
  * Compiles the exact same fft_analyzer.c, fft_ui.c, dsp/common/fb_draw.h,
  * dsp/common/host_rfft.h, and ST sFONT tables natively on Linux/macOS to

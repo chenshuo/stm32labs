@@ -159,7 +159,7 @@ static void draw_topbar(const spec_ui_state_t *st)
     fb_fill_rect(fb, 0, 0, SPEC_UI_W, 44, p->topbar);
     fb_hline(fb, 0, 44, SPEC_UI_W, p->border);
 
-    fb_draw_text(fb, 14, 12, "Ch7: STFT Spectrogram & Denoiser", &Font20, p->text, p->topbar);
+    fb_draw_text(fb, 14, 12, "Ch8: STFT Spectrogram & Denoiser", &Font20, p->text, p->topbar);
 
     /* Input badge */
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;

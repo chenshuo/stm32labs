@@ -373,7 +373,7 @@ void app_fft_init(void)
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
     printf("\n\n=== STM32F769I-DISCO Chapter 7: Real-Time FFT Spectrum Analyzer ===\n");
-    printf("fs=48000 Hz, B=%u (10.67 ms), N=512..4096, Rect/Hann/Hamming + Ch6.9 Peak Fit\n",
+    printf("fs=48000 Hz, B=%u (10.67 ms), N=512..4096, Rect/Hann/Hamming + Ch7.2 Peak Fit\n",
            (unsigned)BLOCK_SIZE);
 
     if (BSP_SDRAM_Init() != SDRAM_OK) {

@@ -286,7 +286,7 @@ static void print_help(void)
     printf("Controls (USART1 115200 8N1, touchscreen, or blue USER button):\n");
     printf("  n   : cycle STFT window size (256 / 512 / 1024 / 2048)\n");
     printf("  x   : toggle Linear / Log frequency axis\n");
-    printf("  d   : toggle 7B STFT spectral subtraction denoiser (also USER button)\n");
+    printf("  d   : toggle 8B STFT spectral subtraction denoiser (also USER button)\n");
     printf("  c   : capture 0.23 s background noise profile for denoiser\n");
     printf("  f   : freeze / resume waterfall (freeze before SWD framebuffer dump)\n");
     printf("  t   : toggle Dark / Light (print-ready white) UI theme\n");
@@ -335,7 +335,7 @@ void app_spec_init(void)
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
     printf("\n\n=== STM32F769I-DISCO Chapter 8: STFT Spectrogram & Denoiser ===\n");
-    printf("fs=22050 Hz, hop=%u (11.61 ms), 7A DMA2D waterfall + 7B spectral subtraction\n",
+    printf("fs=22050 Hz, hop=%u (11.61 ms), 8A DMA2D waterfall + 8B spectral subtraction\n",
            (unsigned)BLOCK_SIZE);
 
     if (BSP_SDRAM_Init() != SDRAM_OK) Error_Handler();
@@ -402,7 +402,7 @@ void app_spec_loop(void)
 
     uint32_t now = HAL_GetTick();
 
-    /* Blue USER button toggles 7B denoiser */
+    /* Blue USER button toggles 8B denoiser */
     uint8_t btn = (BSP_PB_GetState(BUTTON_WAKEUP) == GPIO_PIN_SET);
     if (btn && !prev_btn && (now - last_btn_tick >= 180U)) {
         last_btn_tick = now;

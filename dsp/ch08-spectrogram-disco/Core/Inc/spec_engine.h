@@ -29,7 +29,7 @@ typedef struct {
     uint32_t        fft_size;
     float           coherent_gain;
 
-    /* 7A: Sliding ring buffer for waterfall STFT (256..2048) */
+    /* 8A: Sliding ring buffer for waterfall STFT (256..2048) */
     float           ring[SPEC_MAX_FFT];
     uint32_t        ring_wr;
     float           win[SPEC_MAX_FFT];
@@ -38,7 +38,7 @@ typedef struct {
     float           mag_db[SPEC_MAX_BINS];
     uint32_t        last_stft_cycles;
 
-    /* 7B: 512-pt 50%-overlap sqrt-Hann WOLA spectral subtraction denoiser */
+    /* 8B: 512-pt 50%-overlap sqrt-Hann WOLA spectral subtraction denoiser */
     uint8_t         denoise_en;
     uint8_t         noise_ready;
     uint8_t         noise_learning;

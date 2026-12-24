@@ -1,5 +1,5 @@
 /*
- * Host simulator for Ch7 STFT Spectrogram & Denoiser (STM32F769I-DISCO).
+ * Host simulator for Ch8 STFT Spectrogram & Denoiser (STM32F769I-DISCO).
  *
  * Compiles the exact same spec_engine.c, spec_ui.c, and ST sFONT tables
  * natively on Linux/macOS to produce a pixel-exact 800x480 ARGB8888
@@ -9,7 +9,7 @@
  *   gcc -O2 -DHOST_SIM -I../Core/Inc -I../../../bsp/Fonts \
  *       sim_host.c ../Core/Src/spec_engine.c ../Core/Src/spec_ui.c \
  *       ../../../bsp/Fonts/font12.c ../../../bsp/Fonts/font16.c \
- *       ../../../bsp/Fonts/font20.c -lm -o /tmp/ch07_sim_host
+ *       ../../../bsp/Fonts/font20.c -lm -o /tmp/ch08_sim_host
  */
 
 #include "spec_engine.h"
@@ -41,7 +41,7 @@ static void usage(const char *prog)
             "  --fft 256|512|1024|2048 STFT window size (default: 512)\n"
             "  --scale lin|log        Frequency axis scale (default: lin)\n"
             "  --input line|mic       Input badge label (default: line)\n"
-            "  --denoise              Enable 7B spectral subtraction denoiser\n"
+            "  --denoise              Enable 8B spectral subtraction denoiser\n"
             "  --noise-sec <sec>      Learn noise spectrum starting at t=0 for <sec>\n"
             "  --frozen               Show FROZEN status badge\n"
             "  --fs <hz>              Sample rate in Hz (default: 22050)\n"

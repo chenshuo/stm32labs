@@ -1,6 +1,6 @@
 """
 Shared helpers for STM32F769I-DISCO 800x480 ARGB8888 framebuffer screenshots
-and native host-simulator compilation/execution across DSP labs (Ch6, Ch7, ...).
+and native host-simulator compilation/execution across DSP labs (Ch7, Ch8, ...).
 
 Zero third-party Python dependencies required for PNG writing or PCM16 WAV I/O
 (uses ffmpeg or soundfile automatically when decoding FLAC/MP3 or resampling).

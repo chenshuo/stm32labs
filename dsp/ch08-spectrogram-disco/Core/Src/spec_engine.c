@@ -79,7 +79,7 @@ void spec_engine_init(spec_engine_t *eng, float sample_rate_hz)
     spec_engine_set_size(eng, SPEC_N_512);
 }
 
-/* ---------- 7B: 512-pt WOLA Spectral Subtraction Denoiser ---------- */
+/* ---------- 8B: 512-pt WOLA Spectral Subtraction Denoiser ---------- */
 
 static void process_denoiser_hop(spec_engine_t *eng,
                                  const float *in_hop,
@@ -173,7 +173,7 @@ void spec_engine_process_hop(spec_engine_t *eng,
                              const float *in_hop,
                              float *out_hop)
 {
-    /* 1. Run 7B denoiser (or pass-through) */
+    /* 1. Run 8B denoiser (or pass-through) */
     process_denoiser_hop(eng, in_hop, out_hop);
 
     /* 2. Push active signal (denoised when ON, raw when OFF) into waterfall ring buffer */
