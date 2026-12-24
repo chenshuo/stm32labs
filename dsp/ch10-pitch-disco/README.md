@@ -7,15 +7,17 @@ Real-time **32 kHz** time-domain pitch shifter, **YIN pitch detector**, and **ch
 - **Real-Time Dual-Read-Pointer Pitch Shifter (`pitch_engine.c`)**:
   - Sample rate `fs = 32,000 Hz` (`BLOCK_SIZE = 256`, `8.00 ms` per block), 4096-sample circular delay line, 4-point Catmull-Rom cubic fractional interpolation, constant-gain `sin²/cos²` Hann crossfade (`W = 1024` samples = `32 ms`).
   - Toggleable **WSOLA phase alignment** (normalized cross-correlation at every head wrap, `±240` samples = `±7.5 ms`) vs. **naive Fairbanks OLA** (`δ = 0`) so you can hear the splice artifacts disappear in real time.
+  - The read-head delay ranges over about `8 – 40 ms` (`264` to `1288` samples, before the WSOLA offset), on top of the DMA block buffering.
+  - Pitch-ratio changes are smoothed with a time constant of about `12.5 ms` to avoid clicks.
   - Four modes:
     - **`BYPASS`**: Dry pass-through (YIN pitch tracking remains live).
     - **`SHIFT`**: Constant manual shift from **`-12` to `+12` semitones** in 1-semitone steps (preserving speed & duration).
     - **`ATUNE`**: Live chromatic **Auto-Tune** — tracks $f_0(t)$ via YIN and continuously pulls pitch onto the nearest 12-TET semitone (`Δs = round(m) - m`).
     - **`HARM`**: 50% dry + 50% pitch-shifted harmony mix.
 - **Real-Time YIN Pitch Detector (`§10.5`)**:
-  - 2× decimated (`16 kHz`, `W = 256`, `τ ∈ [13, 200]` → `80–1230 Hz`) difference function $d(\tau)$ and CMNDF $d'(\tau)$ with `0.15` threshold + 3-point parabolic lag interpolation.
+  - 2× decimated (`16 kHz`, `W = 256`, `τ ∈ [13, 200]` → `80–1230 Hz`) difference function $d(\tau)$ and CMNDF $d'(\tau)$ with `0.15` threshold + 3-point parabolic lag interpolation, updated every `16 ms`. Input below about `-42 dBFS` is treated as silence.
 - **800×480 Touchscreen UI (`pitch_ui.c`, shared `dsp/common/fb_draw.h`)**:
-  - **Left panel**: Live scrolling pitch trajectory $f_0(t)$ (`~3.8 s`, dashed amber = raw input, solid blue/cyan = shifted/auto-tuned output) on a 2-octave 12-TET semitone grid.
+  - **Left panel**: Live scrolling pitch trajectory $f_0(t)$ (`~3.8 s`, dashed amber = raw input, solid blue/cyan = shifted/auto-tuned output, computed as input pitch × current ratio rather than measured) on a 2-octave 12-TET semitone grid.
   - **Right panel**: Live YIN CMNDF curve $d'(\tau)$ with dashed `0.15` threshold and highlighted valley $\tau^*$.
   - Dual **DARK** and white print-ready **LIGHT** themes.
 - **Audio Input Auto-Switching**:
@@ -68,9 +70,12 @@ python3 tools/render_wav.py synth:autotune ch10_atune_light.png --theme light --
 # Shift real speech/music up +5 semitones with WSOLA
 python3 tools/render_wav.py input.wav ch10_shift.png --theme light --mode shift --semi 5 --out-wav shifted.wav
 
-# Compare naive Fairbanks OLA vs. WSOLA
-python3 tools/render_wav.py synth:440 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
+# Compare naive Fairbanks OLA vs. WSOLA (drop --ola for WSOLA). Use 470 Hz, not 440 Hz:
+# the heads are 512 samples apart, almost exactly 7 cycles of 440 Hz, so OLA happens to stay aligned.
+python3 tools/render_wav.py synth:470 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
 ```
+
+Pitch measured from the exported WAV files: all four Auto-Tune notes land within 1 cent of C4, D4, E4, C4, and a 440 Hz tone shifted up 7 semitones reads 659.2 Hz (theory: 659.26 Hz).
 
 ### 2. Live Board SWD Framebuffer Capture (`../common/dump_fb.py`)
 

@@ -12,7 +12,7 @@ Examples:
   python3 render_wav.py voice.wav ch10_shift.png --theme light --mode shift --semi 5 --out-wav voice_up5.wav
 
   # Compare WSOLA vs naive Fairbanks OLA on a 440 Hz tone
-  python3 render_wav.py synth:440 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
+  python3 render_wav.py synth:470 ch10_ola.png --theme light --mode shift --semi 7 --ola --out-wav tone_ola.wav
 """
 
 import argparse
