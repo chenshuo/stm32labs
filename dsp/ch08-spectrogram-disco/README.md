@@ -11,10 +11,11 @@ Real-time Short-Time Fourier Transform (STFT) hardware lab on **STM32F769I-DISCO
   - Dual color themes: **DARK** (dark slate + Inferno LUT) and **LIGHT** (pure white print-ready background + White → Ice-Blue → Cobalt → Violet → Ink-Black LUT).
 - **7B — Real-Time STFT Spectral-Subtraction Denoiser**:
   - 512-point, 50%-overlap (`hop = 256`, `11.6 ms`), sqrt-Hann WOLA (`STFT -> spectral subtraction -> ISTFT -> overlap-add`) running alongside the waterfall.
-  - Press **NOISE** during ~0.25 s of background noise to capture the noise magnitude profile, then toggle **DN:ON** (touch button, blue USER button, or UART `d`) to hear the denoised output on headphones and see the background noise disappear on the spectrogram.
+  - Press **NOISE** during ~0.23 s of background noise to capture the noise magnitude profile, then toggle **DN:ON** (touch button, blue USER button, or UART `d`) to hear the denoised output on headphones and see the background noise disappear on the spectrogram.
+  - Each bin is scaled by `max(1 - 1.8 * |N[k]| / |X[k]|, 0.08)`, keeping its phase. The over-subtraction factor `1.8` and the floor `0.08` reduce musical noise. Only steady noise can be removed this way.
 - **Audio Input Auto-Switching**:
-  - Automatically switches between **3.5 mm Line-In (`CN11`)** and the **on-board PDM digital microphones** (overrideable via UART `i`).
-  - Headphone monitoring on **3.5 mm Line-Out (`CN12`)** (default volume `60`).
+  - Automatically switches between **3.5 mm Line-In (`CN6`)** and the **on-board PDM digital microphones** (overrideable via UART `i`).
+  - Headphone monitoring on **3.5 mm headphone jack (`CN7`)** (default volume `60`).
 
 ## Controls
 

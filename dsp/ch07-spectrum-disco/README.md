@@ -6,7 +6,8 @@ This lab implements a real-time **48 kHz windowed audio spectrum analyzer & tune
 
 - **Selectable FFT Size**: `512` / `1024` / `2048` / `4096` (`arm_rfft_fast_f32`, $\Delta f = 93.8\text{ Hz} \dots 11.7\text{ Hz}$)
 - **Selectable Window**: `RECT` (Rectangular) / `HANN` / `HAMM` (Hamming), coherent-gain normalized so a full-scale sine reads `0 dBFS`
-- **Chapter 7.2 Parabolic Peak Interpolation**: refines the dominant peak frequency $f_0$ to sub-bin precision, displays the nearest 12-TET musical note & cent offset (`A4 +02c`), and estimates THD from harmonics 2–5
+- **Chapter 7.2 Parabolic Peak Interpolation**: refines the dominant peak frequency $f_0$ to sub-bin precision, displays the nearest 12-TET musical note & cent offset (`A4 +02c`), and estimates THD from harmonics 2–5 (an ideal square wave therefore reads about 38.9%, not the full 48.3%)
+- **Update rate**: audio arrives in 512-sample blocks (10.67 ms) into a 4096-sample ring buffer; the main loop recomputes and redraws the spectrum about 18 times per second
 - **800×480 LCD + Touch UI**: live dBFS spectrum (`0` to `-100 dBFS`), toggleable **Linear (`0–12 kHz`) / Log (`20 Hz–20 kHz`)** frequency axis, **Peak Hold** envelope, **Freeze** display, and live Cortex-M7 `DWT->CYCCNT` FFT cycle readout
 
 ## Hardware
@@ -15,8 +16,8 @@ This lab implements a real-time **48 kHz windowed audio spectrum analyzer & tune
 - **Display & Touch**: 4-inch **800×480 MIPI-DSI LCD** + **FT6x06 capacitive touchscreen**
 - **Audio Input** (auto-switching):
   - **Onboard stereo PDM MEMS microphones** via `DFSDM1` (`48 kHz`)
-  - **3.5 mm Line-In jack** (`CN14` / `AUDIO IN`) via WM8994 ADC → `SAI1_Block_B`
-- **Audio Output**: **3.5 mm headphone jack** (`CN13`) monitor pass-through (toggleable via `m` or blue `USER` button)
+  - **3.5 mm Line-In jack** (`CN6`) via WM8994 ADC → `SAI1_Block_B`
+- **Audio Output**: **3.5 mm headphone jack** (`CN7`) monitor pass-through (toggleable via `m` or blue `USER` button)
 - **Serial Console**: **USART1** via ST-LINK Virtual COM Port (`115200 8N1`)
 
 ## Build & Flash
