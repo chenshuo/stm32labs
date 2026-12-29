@@ -54,7 +54,9 @@ set(CMSISDSP_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMSIS_DSP_DIR}/Source ${CMAKE_BINARY_DIR}/CMSIS-DSP)
 
 # Compile CMSIS-DSP at -O2 to match app_fir.c (fair kernel comparison across Debug/Release)
-target_compile_options(CMSISDSP PRIVATE -O2)
+# Configure with -DCMSISDSP_OPT=-Os to benchmark the library at -Os instead
+set(CMSISDSP_OPT "-O2" CACHE STRING "Optimization level for CMSIS-DSP")
+target_compile_options(CMSISDSP PRIVATE ${CMSISDSP_OPT})
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
@@ -74,7 +76,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Keep FIR kernels and benchmark optimized at -O2 even under Debug preset
-set_source_files_properties(Core/Src/app_fir.c PROPERTIES COMPILE_OPTIONS "-O2")
+set_source_files_properties(Core/Src/app_fir.c PROPERTIES
+    COMPILE_OPTIONS "-O2"
+    COMPILE_DEFINITIONS "CMSISDSP_OPT_STR=\"${CMSISDSP_OPT}\"")
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE

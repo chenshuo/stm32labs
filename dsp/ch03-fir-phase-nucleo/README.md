@@ -90,21 +90,23 @@ Press the blue **USER** button (or `D` over UART) to step through 7 curated osci
 
 Measured on **STM32F767ZIT6 @ 216 MHz** (`I-Cache ON`, `D-Cache OFF`, `arm-none-eabi-gcc -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard`, `Release` preset: `CMSIS-DSP` at `-Os -DARM_MATH_LOOPUNROLL`, `app_fir_phase.c` at `-O2`) using `DWT->CYCCNT` with IRQs disabled around one `N = 128`-sample block after a 128-sample warm-up. At `fs = 48 kHz`, the real-time budget is **4,500 cycles/sample** (`576,000 cycles` per 128-sample / `2.67 ms` half-buffer).
 
-| Filter | CMSIS-DSP Kernel | Cycles / 128 Samples | Time / Block (us) | Cycles / Sample | 48 kHz CPU % | vs. IIR-4 |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| FIR 31 taps | `arm_fir_f32` | 13,138 | 60.8 | 102.6 | 2.28% | 4.0x |
-| FIR 63 taps | `arm_fir_f32` | 23,706 | 109.8 | 185.2 | 4.12% | 7.2x |
-| FIR 127 taps | `arm_fir_f32` | 44,490 | 206.0 | 347.5 | 7.72% | 13.4x |
-| IIR 4th-order (2 SOS) | `arm_biquad_cascade_df2T_f32` | 3,308 | 15.3 | 25.8 | 0.57% | 1.0x |
+| Filter | CMSIS-DSP Kernel | Coefficients | Cycles / 128 Samples | Cycles / Sample | 48 kHz CPU % | vs. IIR-4 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| FIR 31 taps | `arm_fir_f32` | Flash | 13,328 | 104.1 | 2.31% | 4.0x |
+| FIR 31 taps | `arm_fir_f32` | DTCM | 9,383 | 73.3 | 1.63% | 2.8x |
+| FIR 63 taps | `arm_fir_f32` | Flash | 23,512 | 183.6 | 4.08% | 7.1x |
+| FIR 63 taps | `arm_fir_f32` | DTCM | 16,351 | 127.7 | 2.84% | 5.0x |
+| FIR 127 taps | `arm_fir_f32` | Flash | 44,600 | 348.4 | 7.74% | 13.5x |
+| FIR 127 taps | `arm_fir_f32` | DTCM | 30,287 | 236.6 | 5.26% | 9.2x |
+| IIR 4th-order (2 SOS) | `arm_biquad_cascade_df2T_f32` | not varied | 3,301 | 25.7 | 0.57% | 1.0x |
 
-*Note: The firmware formats the tenths digit of `Cycles / Sample` with integer truncation rather than rounding (kept above to match the serial output and book Table 3.3); `Time / Block`, `48 kHz CPU %`, and `vs. IIR-4` are computed from `Cycles / 128 Samples`.*
+*Note: The firmware truncates the tenths digit of `Cycles / Sample`; the last two columns are computed from `Cycles / 128 Samples`.*
 
 Key observations:
 
-- **Linear scaling with tap count**: From 31 to 63 to 127 taps, marginal FIR cost is ~`2.55 cycles/tap/sample` (with D-Cache off and `CMSIS-DSP` at `-Os`), plus ~`23.6 cycles/sample` fixed per-sample overhead.
-- **IIR efficiency**: The 4th-order (2-biquad) IIR costs `25.8 cycles/sample` (`~12.9 cycles/sample/biquad`, `0.57%` CPU), **7.2x faster** than 63-tap FIR and **13.4x faster** than 127-tap FIR.
-- **Live dual-channel load**: In Demo 1 (`Remez-63` on `PA4` + `Elliptic-4` on `PA5`), the DMA callback measures `CH1 = 23,744` and `CH2 = 3,367` cycles per 128-sample block (`27,111 cycles` combined, **4.71%** of the 48 kHz budget), matching the standalone benchmark closely.
-- **Optimization headroom**: Compiling `CMSIS-DSP` with `-O2`/`-O3` and enabling D-Cache (with DMA buffer cache management or a non-cacheable MPU region) would lower the per-tap cycle count further.
+- **Cost per tap**: each additional tap costs about `2.6 cycles/sample` with coefficients in Flash and `1.7` in DTCM (D-Cache off, `CMSIS-DSP` at `-Os`).
+- **IIR efficiency**: the 4th-order IIR is **7.1x faster** than the 63-tap FIR with coefficients in Flash, and **5.0x faster** when they are in DTCM.
+- **Live dual-channel load**: in Demo 1 (`Remez-63` on `PA4` + `Elliptic-4` on `PA5`, coefficients in Flash), the DMA callback measures `CH1 = 23,593` and `CH2 = 3,366` cycles per 128-sample block, or **4.68%** of the 48 kHz budget.
 
 <details>
 <summary>Raw serial benchmark output (<code>USART3 115200 8N1</code>)</summary>
@@ -116,15 +118,18 @@ Key observations:
   PA5 (CN7 pin 10 / D13) : CH2 (IIR / Min-Phase / Hann / Aligned Raw)
 
 === Chapter 3 FIR vs IIR Benchmark (N=128 @ 216 MHz, fs=48 kHz) ===
-  FIR  31 taps : 13138 cyc  (102.6 cyc/sample)
-  FIR  63 taps : 23706 cyc  (185.2 cyc/sample)
-  FIR 127 taps : 44490 cyc  (347.5 cyc/sample)
-  IIR 4th-ord  :  3308 cyc  ( 25.8 cyc/sample)
+  FIR  31 taps, coeffs in Flash : 13328 cyc  (104.1 cyc/sample)
+  FIR  63 taps, coeffs in Flash : 23512 cyc  (183.6 cyc/sample)
+  FIR 127 taps, coeffs in Flash : 44600 cyc  (348.4 cyc/sample)
+  FIR  31 taps, coeffs in DTCM  :  9383 cyc  ( 73.3 cyc/sample)
+  FIR  63 taps, coeffs in DTCM  : 16351 cyc  (127.7 cyc/sample)
+  FIR 127 taps, coeffs in DTCM  : 30287 cyc  (236.6 cyc/sample)
+  IIR 4th-ord  :  3301 cyc  ( 25.7 cyc/sample)
 ===================================================================
 
 [DEMO 1/7] Linear FIR (Remez-63) vs Nonlinear IIR (Ellip-4) on 100 Hz Square
 [PHASE] CH1(PA4): FIR Remez-63 (equiripple)  |  CH2(PA5): IIR Elliptic-4 (nonlinear phase, 13.1% ovsh)
-        Wave: 100 Hz Square (step/Gibbs)  |  cyc/128: CH1=23744, CH2=3367
+        Wave: 100 Hz Square (step/Gibbs)  |  cyc/128: CH1=23593, CH2=3366
 ```
 
 </details>

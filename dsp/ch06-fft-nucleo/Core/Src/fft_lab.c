@@ -42,14 +42,18 @@ const char *const k_fft_demo_ch2[DEMO_COUNT] = {
     "Linear conv (zero-padded)"
 };
 
-/* ---------- Shared static scratch buffers in internal SRAM (~80 KB total) ---------- */
+/* ---------- Shared static scratch buffers ----------
+ *
+ * All of .bss must stay below 0x20020000, the end of the 128 KB zero-wait-state
+ * DTCM-RAM. D-Cache is off, so an array that spills into SRAM1 costs about 6 extra
+ * cycles per float read and distorts the cycle counts. Check with:
+ *   arm-none-eabi-nm build/Release/ch06-fft-nucleo.elf | grep _ebss
+ */
 
 static float g_real_in[FFT_LAB_MAX_N];
-static float g_real_in2[FFT_LAB_MAX_N];
+static float g_real_in2[256];               /* Benchmark 2 only, N = 256 */
 static float g_real_out[FFT_LAB_MAX_N];
-static float g_cplx_a[FFT_LAB_MAX_N * 2U];
 static float g_cplx_b[FFT_LAB_MAX_N * 2U];
-static float g_cplx_ref[FFT_LAB_MAX_N * 2U];
 static float g_twiddle_cos[FFT_LAB_MAX_N];
 static float g_twiddle_sin[FFT_LAB_MAX_N];
 
@@ -61,15 +65,39 @@ static q15_t g_q15_out[FFT_LAB_MAX_N * 2U];
 /* OLA vs Direct FIR scratch buffers */
 #define OLA_MAX_TAPS    512U
 #define OLA_MAX_BLK     2048U
-static float g_fir_h[OLA_MAX_TAPS];
-static float g_fir_h_rev[OLA_MAX_TAPS];
-static float g_fir_state[OLA_MAX_TAPS + OLA_MAX_BLK];
-static float g_ola_H[OLA_MAX_BLK];          /* Packed RFFT spectrum of h */
+
+/* Benchmarks 1 and 2 use the complex arrays; benchmark 3 and the waveform demos use
+ * the FIR/OLA ones. They never run at the same time, so they share memory. */
+static union {
+    float cplx_a[FFT_LAB_MAX_N * 2U];
+    struct {
+        float H[OLA_MAX_BLK];               /* Packed RFFT spectrum of h */
+        float ref[OLA_MAX_BLK];
+    } ola;
+} g_shared_a;
+
+static union {
+    float cplx_ref[FFT_LAB_MAX_N * 2U];
+    struct {
+        float h[OLA_MAX_TAPS];
+        float h_rev[OLA_MAX_TAPS];
+        float overlap[OLA_MAX_TAPS];
+        float state[OLA_MAX_TAPS + OLA_MAX_BLK];
+    } fir;
+} g_shared_ref;
+
+#define g_cplx_a        (g_shared_a.cplx_a)
+#define g_ola_H         (g_shared_a.ola.H)
+#define g_ola_ref       (g_shared_a.ola.ref)
+#define g_cplx_ref      (g_shared_ref.cplx_ref)
+#define g_fir_h         (g_shared_ref.fir.h)
+#define g_fir_h_rev     (g_shared_ref.fir.h_rev)
+#define g_ola_overlap   (g_shared_ref.fir.overlap)
+#define g_fir_state     (g_shared_ref.fir.state)
+
 static float g_ola_X[OLA_MAX_BLK];
 static float g_ola_Y[OLA_MAX_BLK];
 static float g_ola_time[OLA_MAX_BLK];
-static float g_ola_overlap[OLA_MAX_TAPS];
-static float g_ola_ref[OLA_MAX_BLK];
 
 static inline uint32_t dwt_cycles(void)
 {

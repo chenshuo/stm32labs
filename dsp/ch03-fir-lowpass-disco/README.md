@@ -24,7 +24,7 @@ In addition, press **`e`** over UART to switch FIR implementations on the fly an
 
 - **TX-driven DMA, dual SPSC FIFOs & non-blocking UART.** `SAI1_Block_A` TX half/full DMA callbacks drive block processing (`22,050 Hz`, `BLOCK_SIZE = 256`, `11.61 ms` per block). Both `DFSDM1` PDM microphone RX (`g_mic_fifo`) and `DMA2_Stream4` IRQ-driven `SAI1_Block_B` Line-In RX (`g_line_fifo`) push completed blocks into 4-slot lock-free SPSC ring FIFOs (with excess-block trimming so latency stays centered at 1 block). `BSP_AUDIO_IN_Init()` runs before `BSP_AUDIO_OUT_Init()` so `PLLI2S` is never restarted while `SAI1`/`WM8994` are active. Console logging uses an interrupt-driven non-blocking `USART1` TX ring buffer (`dsp/common/disco_uart_tx.h`) so prints never cause audio overruns.
 - **SAI1 I2S-64 timing & WM8994 configuration.** `SAI1_Block_A` uses falling-edge TX strobing (`CKSTR=1`) and `64/32` I2S framing to match synchronous slave `SAI1_Block_B` bit-for-bit and satisfy WM8994 `DACDAT1` hold timing. `codec_configure_linein()` sets WM8994 Line-In to linear unity gain (`0x18`/`0x1A = 0x010B`, `0x29`/`0x2A = 0x0020`, `0x410 = 0x1800`, `0x440 = 0x0000`, `0x400`/`0x401 = 0x01C0`) and enables `128x` high-performance ADC/DAC oversampling (`0x0620 = 0x0003`); these fixes are also applied in the shared `bsp/` drivers.
-- **Compiler flags.** `CMakeLists.txt` compiles both `CMSISDSP` (`-DARM_MATH_LOOPUNROLL`) and `Core/Src/app_fir.c` with `-O2` so all three FIR kernels are compared under the same optimization level across `Debug` and `Release` presets.
+- **Compiler flags.** `CMakeLists.txt` compiles `Core/Src/app_fir.c` with `-O2` and `CMSISDSP` (`-DARM_MATH_LOOPUNROLL`) with the `CMSISDSP_OPT` cache variable (default `-O2`), in both `Debug` and `Release` presets.
 
 ## Regenerating Coefficients
 
@@ -54,7 +54,7 @@ Requires initialized submodules (`git submodule update --init --recursive` for `
 | `e` | Cycle FIR engine (`CMSIS_F32` -> `CMSIS_Q15` -> `NAIVE_C`) |
 | `i` | Cycle input source (`Auto` -> `PDM Mic` -> `Line-In`) |
 | `+` / `-` | Adjust headphone volume (+/-5) |
-| `r` | Re-run DWT FIR kernel benchmark (`128`/`257` taps x `CMSIS_F32` / `CMSIS_Q15` / `NAIVE_C`) |
+| `r` | Re-run DWT FIR kernel benchmark (`128`/`257` taps x `CMSIS_F32` / `CMSIS_Q15` / `NAIVE_C`, coefficients in Flash and in DTCM) |
 | `p` | Print FIR kernel cycles, total cycles, and input peak |
 | `h` | Print help menu |
 
@@ -62,40 +62,30 @@ The blue **USER** button also cycles through modes `0` -> `1` -> `2`.
 
 ## Measured Performance
 
-Measured on **STM32F769NIH6 @ 216 MHz** (`I-Cache ON`, `D-Cache OFF`, `arm-none-eabi-gcc -O2 -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard`, `CMSIS-DSP` with `-DARM_MATH_LOOPUNROLL`) using `DWT->CYCCNT` with IRQs disabled around one `B = 256`-sample block after a 256-sample warm-up. At `fs = 22,050 Hz`, the real-time budget is **2,507,755 cycles/block** (`9,795.9 cycles/sample`, `11.61 ms`).
+Measured on **STM32F769NIH6 @ 216 MHz** (`I-Cache ON`, `D-Cache OFF`) using `DWT->CYCCNT` with IRQs disabled around one `B = 256`-sample block after a 256-sample warm-up. At `fs = 22,050 Hz` the real-time budget is **2,507,755 cycles/block** (`11.61 ms`). The benchmark runs with the coefficients in Flash and again with a copy in DTCM RAM; `-O2` / `-Os` is the optimization level of CMSIS-DSP only (`app_fir.c`, which contains `NAIVE_C`, is always `-O2`).
 
-| Filter | Kernel | Cycles / 256 | Time / Block (us) | Cycles / Sample | Cycles / Tap | 22.05 kHz CPU % | vs. NAIVE_C |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| LPF 128 taps | `CMSIS_F32` (`arm_fir_f32`) | 106,652 | 493.8 | 416.6 | 3.25 | 4.25% | 4.3x |
-| LPF 128 taps | `CMSIS_Q15` (`arm_fir_q15`) | 158,411 | 733.4 | 618.8 | 4.83 | 6.32% | 2.9x |
-| LPF 128 taps | `NAIVE_C` (2-loop `f32`) | 462,381 | 2140.7 | 1806.2 | 14.11 | 18.44% | 1.0x |
-| BPF 257 taps | `CMSIS_F32` (`arm_fir_f32`) | 226,548 | 1048.8 | 885.0 | 3.44 | 9.03% | 4.1x |
-| BPF 257 taps | `CMSIS_Q15` (`arm_fir_q15`, 258t) | 309,096 | 1431.0 | 1207.4 | 4.70 | 12.33% | 3.0x |
-| BPF 257 taps | `NAIVE_C` (2-loop `f32`) | 920,168 | 4260.0 | 3594.4 | 13.99 | 36.69% | 1.0x |
+Cycles per 256-sample block (cycles per tap per sample in parentheses):
+
+| Filter | Kernel | `-O2`, Flash | `-O2`, DTCM | `-Os`, Flash | `-Os`, DTCM |
+| --- | --- | ---: | ---: | ---: | ---: |
+| LPF 128 taps | `CMSIS_F32` (`arm_fir_f32`) | 106,638 (3.25) | 78,032 (2.38) | 86,018 (2.63) | 57,410 (1.75) |
+| LPF 128 taps | `CMSIS_Q15` (`arm_fir_q15`) | 161,694 (4.93) | 106,465 (3.25) | 122,901 (3.75) | 90,630 (2.77) |
+| LPF 128 taps | `NAIVE_C` (2-loop `f32`) | 462,394 (14.11) | 233,525 (7.13) | 462,401 (14.11) | 233,512 (7.13) |
+| BPF 257 taps | `CMSIS_F32` (`arm_fir_f32`) | 212,263 (3.23) | 155,314 (2.36) | 170,866 (2.60) | 113,924 (1.73) |
+| BPF 257 taps | `CMSIS_Q15` (`arm_fir_q15`) | 317,439 (4.82) | 205,579 (3.12) | 239,183 (3.64) | 174,905 (2.66) |
+| BPF 257 taps | `NAIVE_C` (2-loop `f32`) | 920,171 (13.99) | 464,508 (7.06) | 920,173 (13.99) | 464,482 (7.06) |
 
 Key observations:
 
-- **4.1x-4.3x speedup at identical multiply count**: Under the exact same `-O2` flags and `float32` arithmetic, `arm_fir_f32` (`3.25-3.44 cyc/tap`) beats the straightforward two-loop `NAIVE_C` (`13.99-14.11 cyc/tap`) by more than 4x. Its 8-way output unrolling holds 8 independent FPU accumulators (`acc0..acc7`) in registers, hiding `VFMA.F32` latency and cutting Flash coefficient fetches by 8x (crucial with D-Cache off).
-- **Why `CMSIS_F32` beats `CMSIS_Q15` here (~1.4x-1.5x faster)**: Although `arm_fir_q15` uses `SMLALD` (two 16x16 MACs per instruction), its four 64-bit accumulators consume 8 general-purpose registers (limiting unrolling to 4 outputs), require `PKHBT` repacking for misaligned sample pairs, and fetch Flash coefficients twice as often as `arm_fir_f32` with D-Cache disabled.
-- **Linear tap scaling**: Doubling filter length from 128 to 257 taps scales cycle counts linearly across all three kernels (`cyc/tap` stays flat within ~5%).
-- **Real-time headroom**: Even the 257-tap band-pass filter uses only `9.03%` CPU with `CMSIS_F32` (`12.33%` with `CMSIS_Q15`, `36.69%` with `NAIVE_C`), leaving ample margin inside the `11.61 ms` block budget.
+- **Coefficient reads from Flash dominate `NAIVE_C`**: copying the coefficients to DTCM halves its time with no code change (about 7 extra cycles per coefficient read from Flash).
+- **`arm_fir_f32` hides most of that cost** by computing 8 outputs at a time, so each coefficient is read once per 8 multiply-adds.
+- **`-Os` beats `-O2` for `arm_fir_f32`** by 19-27%: the `-O2` inner loop contains extra register-to-register `vmov` instructions.
+- **`CMSIS_Q15` is slower than `CMSIS_F32`** in all four configurations. Its four 64-bit accumulators take 8 integer registers; the `-O2` inner loop accesses the stack 7 times per 4 taps, and the stack is outside DTCM.
 
-<details>
-<summary>Raw serial benchmark output (<code>USART1 115200 8N1</code>)</summary>
+To build with a different CMSIS-DSP optimization level:
 
-```text
-=== STM32F769I-DISCO Chapter 3 Real-Time Telephone FIR Filter ===
-fs=22050 Hz, B=256 (11.61 ms), LPF=128 taps, BPF=257 taps
-PLEASE WEAR HEADPHONES (3.5 mm jack) to avoid acoustic feedback!
-
-=== Chapter 3 FIR Kernel Benchmark (B=256 @ 216 MHz, fs=22050 Hz, -O2) ===
-  LPF 128t  CMSIS_F32 (arm_fir_f32) : 106652 cyc |  416.6 cyc/samp | 3.25 cyc/tap |  4.25%
-  LPF 128t  CMSIS_Q15 (arm_fir_q15) : 158411 cyc |  618.8 cyc/samp | 4.83 cyc/tap |  6.32%
-  LPF 128t  NAIVE_C   (2-loop f32)  : 462381 cyc | 1806.2 cyc/samp | 14.11 cyc/tap | 18.44%
-  BPF 257t  CMSIS_F32 (arm_fir_f32) : 226548 cyc |  885.0 cyc/samp | 3.44 cyc/tap |  9.03%
-  BPF 257t  CMSIS_Q15 (arm_fir_q15) : 309096 cyc | 1207.4 cyc/samp | 4.70 cyc/tap | 12.33%
-  BPF 257t  NAIVE_C   (2-loop f32)  : 920168 cyc | 3594.4 cyc/samp | 13.99 cyc/tap | 36.69%
-===========================================================================
+```bash
+cmake --preset Release -B build/Release-Os -DCMSISDSP_OPT=-Os
+cmake --build build/Release-Os
 ```
 
-</details>

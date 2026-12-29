@@ -349,6 +349,7 @@ static void run_benchmark(void)
     static float in_b[BUF_HALF];
     static float out_b[BUF_HALF];
     static float st_f[PHASE_MAX_FIR_TAPS + BUF_HALF];
+    static float coef_ram[PHASE_MAX_FIR_TAPS];   /* DTCM copy of the Flash coefficients */
     static float st_i[PHASE_IIR_STAGES * 2U];
 
     for (uint32_t i = 0; i < BUF_HALF; i++) {
@@ -358,11 +359,14 @@ static void run_benchmark(void)
     printf("\n=== Chapter 3 FIR vs IIR Benchmark (N=%u @ 216 MHz, fs=48 kHz) ===\n",
            (unsigned)BUF_HALF);
     static const ch1_mode_t bench_firs[] = { CH1_RECT31, CH1_REMEZ63, CH1_REMEZ127 };
-    for (uint32_t k = 0; k < 3U; k++) {
-        const fir_spec_t *s = &k_ch1_firs[bench_firs[k]];
+    for (uint32_t j = 0; j < 6U; j++) {
+        const fir_spec_t *s = &k_ch1_firs[bench_firs[j % 3U]];
+        const uint32_t in_ram = (j >= 3U);
         arm_fir_instance_f32 inst;
         memset(st_f, 0, sizeof(st_f));
-        arm_fir_init_f32(&inst, s->taps, (float32_t *)s->coeffs, st_f, BUF_HALF);
+        memcpy(coef_ram, s->coeffs, s->taps * sizeof(float));
+        arm_fir_init_f32(&inst, s->taps, in_ram ? coef_ram : (float32_t *)s->coeffs,
+                         st_f, BUF_HALF);
         arm_fir_f32(&inst, in_b, out_b, BUF_HALF); /* warm up */
 
         __disable_irq();
@@ -371,8 +375,8 @@ static void run_benchmark(void)
         uint32_t cyc = dwt_cycles() - t0;
         __enable_irq();
 
-        printf("  FIR %3u taps : %5lu cyc  (%3lu.%lu cyc/sample)\n",
-               (unsigned)s->taps, (unsigned long)cyc,
+        printf("  FIR %3u taps, coeffs in %s : %5lu cyc  (%3lu.%lu cyc/sample)\n",
+               (unsigned)s->taps, in_ram ? "DTCM " : "Flash", (unsigned long)cyc,
                (unsigned long)(cyc / BUF_HALF),
                (unsigned long)((cyc * 10UL / BUF_HALF) % 10UL));
     }

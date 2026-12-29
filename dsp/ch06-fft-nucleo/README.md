@@ -62,6 +62,8 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch06-fft-nucleo.elf -v -rst
 
 ## Measured Performance
 
+All benchmark buffers are in DTCM RAM. When the DFT input straddled the end of DTCM, the 2048-point naive DFT took 101,032,280 cycles instead of 58,794,126.
+
 ```
 === NUCLEO-F767ZI Chapter 6: DFT/FFT Benchmarks & Fourier Synthesis Lab ===
   CPU: Cortex-M7 @ 216 MHz | DAC: fs=48000 Hz, N=256 (f0=187.5 Hz, T=5.333 ms)
@@ -71,29 +73,29 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch06-fft-nucleo.elf -v -rst
 === Benchmark 1: DFT vs FFT Complexity & Real-FFT Packing (Cortex-M7 @ 216 MHz) ===
    N | Naive DFT(cyc) | Radix2 C(cyc) | CMSIS CFFT | CMSIS RFFT | RFFT Q15 | DFT/RFFT | MaxErr
 -----+----------------+---------------+------------+------------+----------+----------+---------
-  16 |           3936 |          1179 |       1122 |        N/A |      N/A |     3.5x | 1.5e-08
-  32 |          15008 |          2418 |       2650 |       1674 |     1802 |     9.0x | 1.5e-08
-  64 |          58737 |          5252 |       5131 |       3706 |     3972 |    15.8x | 3.0e-08
- 128 |         232124 |         11445 |      12915 |       7260 |     9281 |    32.0x | 4.5e-08
- 256 |         923204 |         25011 |      29978 |      17201 |    20429 |    53.7x | 3.0e-08
- 512 |        4804235 |         54367 |      54010 |      38512 |    46272 |   124.7x | 8.9e-08
-1024 |       23244590 |        117841 |     130794 |      70998 |    99235 |   327.4x | 4.8e-08
-2048 |      101032280 |        253753 |     294966 |     165086 |   221002 |   612.0x | 1.5e-07
+  16 |           3936 |          1178 |       1102 |        N/A |      N/A |     3.6x | 1.5e-08
+  32 |          15009 |          2430 |       2574 |       1664 |     1778 |     9.0x | 1.5e-08
+  64 |          58747 |          5233 |       5141 |       3632 |     4029 |    16.2x | 3.0e-08
+ 128 |         232134 |         11445 |      12917 |       7276 |     9303 |    31.9x | 4.5e-08
+ 256 |         923521 |         25024 |      29933 |      17237 |    20679 |    53.6x | 3.0e-08
+ 512 |        3682814 |         54382 |      54036 |      38491 |    46214 |    95.7x | 8.9e-08
+1024 |       14709655 |        117850 |     130833 |      71098 |   100142 |   206.9x | 4.8e-08
+2048 |       58794126 |        253774 |     295061 |     165200 |   220043 |   355.9x | 1.5e-07
 Note: MaxErr = max(|Radix2 - DFT|) / N; N=16 RFFT N/A (CMSIS RFFT starts at N=32).
 
 === Benchmark 2: Two 256-pt Real FFTs in One Complex FFT (Section 6.4.4) ===
-  2x arm_cfft_f32(256) : 64784 cycles
-  1x packed + unpack   : 35989 cycles (1.80x faster, max err = 1.29e-08)
+  2x arm_cfft_f32(256) : 61863 cycles
+  1x packed + unpack   : 32886 cycles (1.88x faster, max err = 1.29e-08)
 
 === Benchmark 3: Direct FIR (arm_fir_f32) vs OLA FFT Convolution Crossover (Section 6.7) ===
   Taps M | OLA FFT N | Block L | Direct cyc/smp | OLA cyc/smp | Speedup | Max |FIR-OLA|
 ---------+-----------+---------+----------------+-------------+---------+--------------
-      16 |       128 |     113 |           43.1 |       155.5 |   0.28x | 2.38e-07
-      32 |       256 |     225 |           69.2 |       177.8 |   0.39x | 2.98e-07
-      64 |       512 |     449 |          122.8 |       195.4 |   0.63x | 3.58e-07
-     128 |       512 |     385 |          232.6 |       228.1 |   1.02x | 4.17e-07
-     256 |      1024 |     769 |          448.3 |       212.3 |   2.11x | 5.36e-07
-     512 |      2048 |    1537 |          880.3 |       242.0 |   3.64x | 8.34e-07
+      16 |       128 |     113 |           36.6 |       149.3 |   0.25x | 2.38e-07
+      32 |       256 |     225 |           62.8 |       171.8 |   0.37x | 2.98e-07
+      64 |       512 |     449 |          116.4 |       189.6 |   0.61x | 3.58e-07
+     128 |       512 |     385 |          226.2 |       222.4 |   1.02x | 4.17e-07
+     256 |      1024 |     769 |          442.3 |       206.3 |   2.14x | 5.36e-07
+     512 |      2048 |    1537 |          874.2 |       236.0 |   3.70x | 8.34e-07
 Note: Speedup > 1.0x means OLA FFT beats time-domain arm_fir_f32 on Cortex-M7.
 
 Controls (USART3 115200 8N1 or Blue USER Button):

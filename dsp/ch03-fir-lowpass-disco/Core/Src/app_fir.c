@@ -512,7 +512,9 @@ static void print_bench_row(const char *label, uint32_t taps, uint32_t cyc)
            (unsigned long)(pct_x100 % 100U));
 }
 
-static void run_benchmark(void)
+static void run_benchmark_with(const char *where,
+                               const float *lp_f32, const float *bp_f32,
+                               const q15_t *lp_q15, const q15_t *bp_q15)
 {
     static float in_f32[BLOCK_SIZE];
     static float out_f32[BLOCK_SIZE];
@@ -528,8 +530,9 @@ static void run_benchmark(void)
         in_q15[i] = (q15_t)__SSAT((int32_t)(v * 32768.0f), 16);
     }
 
-    printf("\n=== Chapter 3 FIR Kernel Benchmark (B=%u @ 216 MHz, fs=22050 Hz, -O2) ===\n",
-           (unsigned)BLOCK_SIZE);
+    printf("\n=== Chapter 3 FIR Kernel Benchmark (B=%u @ 216 MHz, fs=22050 Hz) ===\n"
+           "  app_fir.c -O2, CMSIS-DSP " CMSISDSP_OPT_STR ", coefficients in %s\n",
+           (unsigned)BLOCK_SIZE, where);
 
     arm_fir_instance_f32 fir_f32;
     arm_fir_instance_q15 fir_q15;
@@ -537,7 +540,7 @@ static void run_benchmark(void)
 
     /* LPF 128 taps */
     memset(st_f32, 0, sizeof(st_f32));
-    arm_fir_init_f32(&fir_f32, FIR_LP_TAPS, fir_lp_f32, st_f32, BLOCK_SIZE);
+    arm_fir_init_f32(&fir_f32, FIR_LP_TAPS, lp_f32, st_f32, BLOCK_SIZE);
     arm_fir_f32(&fir_f32, in_f32, out_f32, BLOCK_SIZE);
     __disable_irq();
     t0 = dwt_cycles();
@@ -548,7 +551,7 @@ static void run_benchmark(void)
     print_bench_row("LPF 128t  CMSIS_F32 (arm_fir_f32)", FIR_LP_TAPS, cyc);
 
     memset(st_q15, 0, sizeof(st_q15));
-    arm_fir_init_q15(&fir_q15, FIR_LP_TAPS, fir_lp_q15, st_q15, BLOCK_SIZE);
+    arm_fir_init_q15(&fir_q15, FIR_LP_TAPS, lp_q15, st_q15, BLOCK_SIZE);
     arm_fir_q15(&fir_q15, in_q15, out_q15, BLOCK_SIZE);
     __disable_irq();
     t0 = dwt_cycles();
@@ -559,10 +562,10 @@ static void run_benchmark(void)
     print_bench_row("LPF 128t  CMSIS_Q15 (arm_fir_q15)", FIR_LP_TAPS, cyc);
 
     memset(st_naive, 0, sizeof(st_naive));
-    fir_naive_f32(fir_lp_f32, FIR_LP_TAPS, st_naive, in_f32, out_f32);
+    fir_naive_f32(lp_f32, FIR_LP_TAPS, st_naive, in_f32, out_f32);
     __disable_irq();
     t0 = dwt_cycles();
-    fir_naive_f32(fir_lp_f32, FIR_LP_TAPS, st_naive, in_f32, out_f32);
+    fir_naive_f32(lp_f32, FIR_LP_TAPS, st_naive, in_f32, out_f32);
     cyc = dwt_cycles() - t0;
     __enable_irq();
     g_bench_sink ^= (uint32_t)(int32_t)(out_f32[0] * 32768.0f);
@@ -570,7 +573,7 @@ static void run_benchmark(void)
 
     /* BPF 257 taps (Q15 padded to 258; divide cyc/tap by 257 for fair comparison) */
     memset(st_f32, 0, sizeof(st_f32));
-    arm_fir_init_f32(&fir_f32, FIR_BP_TAPS, fir_bp_f32, st_f32, BLOCK_SIZE);
+    arm_fir_init_f32(&fir_f32, FIR_BP_TAPS, bp_f32, st_f32, BLOCK_SIZE);
     arm_fir_f32(&fir_f32, in_f32, out_f32, BLOCK_SIZE);
     __disable_irq();
     t0 = dwt_cycles();
@@ -581,7 +584,7 @@ static void run_benchmark(void)
     print_bench_row("BPF 257t  CMSIS_F32 (arm_fir_f32)", FIR_BP_TAPS, cyc);
 
     memset(st_q15, 0, sizeof(st_q15));
-    arm_fir_init_q15(&fir_q15, FIR_BP_Q15_TAPS, fir_bp_q15, st_q15, BLOCK_SIZE);
+    arm_fir_init_q15(&fir_q15, FIR_BP_Q15_TAPS, bp_q15, st_q15, BLOCK_SIZE);
     arm_fir_q15(&fir_q15, in_q15, out_q15, BLOCK_SIZE);
     __disable_irq();
     t0 = dwt_cycles();
@@ -592,16 +595,30 @@ static void run_benchmark(void)
     print_bench_row("BPF 257t  CMSIS_Q15 (arm_fir_q15)", FIR_BP_TAPS, cyc);
 
     memset(st_naive, 0, sizeof(st_naive));
-    fir_naive_f32(fir_bp_f32, FIR_BP_TAPS, st_naive, in_f32, out_f32);
+    fir_naive_f32(bp_f32, FIR_BP_TAPS, st_naive, in_f32, out_f32);
     __disable_irq();
     t0 = dwt_cycles();
-    fir_naive_f32(fir_bp_f32, FIR_BP_TAPS, st_naive, in_f32, out_f32);
+    fir_naive_f32(bp_f32, FIR_BP_TAPS, st_naive, in_f32, out_f32);
     cyc = dwt_cycles() - t0;
     __enable_irq();
     g_bench_sink ^= (uint32_t)(int32_t)(out_f32[0] * 32768.0f);
     print_bench_row("BPF 257t  NAIVE_C   (2-loop f32) ", FIR_BP_TAPS, cyc);
 
     printf("===========================================================================\n\n");
+}
+
+static void run_benchmark(void)
+{
+    /* D-Cache is off, so every coefficient read from Flash stalls. Repeat with DTCM copies. */
+    static float lp_f32[FIR_LP_TAPS], bp_f32[FIR_BP_TAPS];
+    static q15_t lp_q15[FIR_LP_TAPS], bp_q15[FIR_BP_Q15_TAPS];
+    memcpy(lp_f32, fir_lp_f32, sizeof(lp_f32));
+    memcpy(bp_f32, fir_bp_f32, sizeof(bp_f32));
+    memcpy(lp_q15, fir_lp_q15, sizeof(lp_q15));
+    memcpy(bp_q15, fir_bp_q15, sizeof(bp_q15));
+
+    run_benchmark_with("Flash", fir_lp_f32, fir_bp_f32, fir_lp_q15, fir_bp_q15);
+    run_benchmark_with("DTCM", lp_f32, bp_f32, lp_q15, bp_q15);
 }
 
 static void print_status(void)
