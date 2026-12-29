@@ -480,6 +480,7 @@ static void print_help(void)
     printf("  c   : Clear all locked notch slots\n");
     printf("  g/G : Decrease / Increase digital loop gain x0.8 / x1.25\n");
     printf("  q   : Cycle notch Q factor (20 / 30 / 60)\n");
+    printf("  k   : Cycle Pre-Notch peak-hold mode (HOLD 3s / INF HOLD / INSTANT)\n");
     printf("  f   : Freeze / resume spectrum display\n");
     printf("  t   : Toggle color theme (DARK / white print-ready LIGHT)\n");
     printf("  m   : Mute / unmute speaker output\n");
@@ -702,6 +703,9 @@ void app_iir_loop(void)
             handle_ui_event(NOTCH_UI_EVT_GAIN_UP);
         } else if (ch == 'q' || ch == 'Q') {
             handle_ui_event(NOTCH_UI_EVT_CYCLE_Q);
+        } else if (ch == 'k' || ch == 'K') {
+            notch_engine_cycle_peak_mode(&g_notch);
+            printf("[PEAK] mode=%s\n", k_notch_peak_mode_names[g_notch.peak_mode]);
         } else if (ch == 'f' || ch == 'F') {
             g_frozen = !g_frozen;
             print_status();

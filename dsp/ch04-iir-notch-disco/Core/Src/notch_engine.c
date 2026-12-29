@@ -26,7 +26,16 @@ static inline uint32_t read_cycles(void) { return DWT->CYCCNT; }
 #define HOWL_COOLDOWN_FRAMES    8U      /* ~93 ms settling after inserting a notch */
 #define HOWL_MERGE_HZ           45.0f   /* Merge into existing slot if within +-45 Hz */
 
+/* Display peak-hold for Pre-Notch curve (FFT runs every 256 samples = 11.61 ms) */
+#define PEAK_HOLD_FRAMES        258U    /* ~3.0 s full hold before decay starts */
+#define PEAK_DECAY_DB_PER_FRAME 0.0464f /* ~4.0 dB/s gentle decay */
+
 const float k_notch_q_presets[3] = { 20.0f, 30.0f, 60.0f };
+const char *const k_notch_peak_mode_names[NOTCH_PEAK_MODE_COUNT] = {
+    "HOLD 3s (4 dB/s)",
+    "INF HOLD",
+    "INSTANT"
+};
 
 /* Exact Chapter 4 eq. (eq:notch) 5-coefficient 2nd-order IIR notch (matches scipy.signal.iirnotch) */
 static void design_notch_slot(notch_slot_t *slot, float freq_hz, float q, float fs)
@@ -85,6 +94,29 @@ static void compute_mag_spectrum(notch_engine_t *eng, const float *ring, float *
         float db = (p > 1e-10f) ? (10.0f * log10f(p)) : NOTCH_MIN_DB;
         if (db < NOTCH_MIN_DB) db = NOTCH_MIN_DB;
         mag_db[k] = db;
+    }
+}
+
+static void update_in_peak_hold(notch_engine_t *eng)
+{
+    if (eng->peak_mode == NOTCH_PEAK_INSTANT) {
+        memcpy(eng->in_peak_db, eng->in_mag_db, sizeof(eng->in_peak_db));
+        return;
+    }
+
+    for (uint32_t k = 0; k < NOTCH_FFT_BINS; k++) {
+        float cur = eng->in_mag_db[k];
+        if (cur >= eng->in_peak_db[k]) {
+            eng->in_peak_db[k] = cur;
+            eng->in_peak_hold[k] = PEAK_HOLD_FRAMES;
+        } else if (eng->peak_mode == NOTCH_PEAK_DECAY) {
+            if (eng->in_peak_hold[k] > 0U) {
+                eng->in_peak_hold[k]--;
+            } else {
+                float dec = eng->in_peak_db[k] - PEAK_DECAY_DB_PER_FRAME;
+                eng->in_peak_db[k] = (dec > cur) ? dec : cur;
+            }
+        }
     }
 }
 
@@ -197,9 +229,12 @@ void notch_engine_init(notch_engine_t *eng, float sample_rate_hz)
     eng->coherent_gain = (float)(wsum * 0.5);
 
     for (uint32_t k = 0; k < NOTCH_FFT_BINS; k++) {
-        eng->in_mag_db[k]  = NOTCH_MIN_DB;
-        eng->out_mag_db[k] = NOTCH_MIN_DB;
+        eng->in_mag_db[k]    = NOTCH_MIN_DB;
+        eng->in_peak_db[k]   = NOTCH_MIN_DB;
+        eng->in_peak_hold[k] = 0U;
+        eng->out_mag_db[k]   = NOTCH_MIN_DB;
     }
+    eng->peak_mode = NOTCH_PEAK_DECAY;
 
 #ifndef HOST_SIM
     arm_rfft_fast_init_f32(&eng->rfft, NOTCH_FFT_SIZE);
@@ -238,6 +273,29 @@ void notch_engine_cycle_q(notch_engine_t *eng)
     notch_engine_set_q(eng, k_notch_q_presets[eng->q_idx]);
 }
 
+void notch_engine_set_peak_mode(notch_engine_t *eng, notch_peak_mode_t mode)
+{
+    if (mode >= NOTCH_PEAK_MODE_COUNT) mode = NOTCH_PEAK_DECAY;
+    eng->peak_mode = mode;
+    if (mode == NOTCH_PEAK_INSTANT) {
+        memcpy(eng->in_peak_db, eng->in_mag_db, sizeof(eng->in_peak_db));
+    }
+}
+
+void notch_engine_cycle_peak_mode(notch_engine_t *eng)
+{
+    notch_peak_mode_t next = (notch_peak_mode_t)((eng->peak_mode + 1U) % NOTCH_PEAK_MODE_COUNT);
+    notch_engine_set_peak_mode(eng, next);
+}
+
+void notch_engine_reset_peak_hold(notch_engine_t *eng)
+{
+    for (uint32_t k = 0; k < NOTCH_FFT_BINS; k++) {
+        eng->in_peak_db[k]   = eng->in_mag_db[k];
+        eng->in_peak_hold[k] = 0U;
+    }
+}
+
 void notch_engine_clear_slots(notch_engine_t *eng)
 {
     memset(eng->slots, 0, sizeof(eng->slots));
@@ -246,6 +304,7 @@ void notch_engine_clear_slots(notch_engine_t *eng)
     eng->cand_bin = -1;
     eng->cand_streak = 0U;
     eng->cooldown_frames = 0U;
+    notch_engine_reset_peak_hold(eng);
 }
 
 int32_t notch_engine_add_slot(notch_engine_t *eng, float freq_hz)
@@ -312,6 +371,7 @@ void notch_engine_process_block(notch_engine_t *eng,
     eng->hop_cnt++;
     if ((eng->hop_cnt & 1U) == 0U) {
         compute_mag_spectrum(eng, eng->in_ring, eng->in_mag_db);
+        update_in_peak_hold(eng);
         compute_mag_spectrum(eng, eng->out_ring, eng->out_mag_db);
         detect_howling(eng);
     }

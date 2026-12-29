@@ -13,7 +13,7 @@ Real-time **22.05 kHz** low-latency (`BLOCK_SIZE = 128`, `5.80 ms`) cascaded IIR
   - Adjustable digital loop gain (`0.1x-16.0x`), soft limiter (`tanhf`), and 16-bit saturation (`__SSAT`).
   - **Safety Warning**: Connect a desktop speaker to 3.5 mm Line-Out for closed-loop acoustic feedback experiments - **do NOT wear in-ear headphones** during howling tests!
 - **800x480 Touchscreen UI (`notch_ui.c`, shared `dsp/common/fb_draw.h`)**:
-  - Overlays **Pre-Notch (Input)** spectrum (amber) and **Post-Notch (Output)** spectrum (blue/cyan) across `0-10 kHz`, marking every locked notch slot with vertical dashed indicators and frequency tags.
+  - Overlays **Pre-Notch (Peak)** spectrum (amber, default 3 s peak-hold + `4 dB/s` slow decay so closed-loop howling spikes remain visible for easy freezing/capture even after the notch extinguishes them) and live **Post-Notch (Out)** spectrum (blue/cyan) across `0-10 kHz`, marking every locked notch slot with vertical dashed indicators and frequency tags.
   - Dual **DARK** and white print-ready **LIGHT** themes.
 
 ## Suggested Experiment
@@ -29,14 +29,14 @@ Real-time **22.05 kHz** low-latency (`BLOCK_SIZE = 128`, `5.80 ms`) cascaded IIR
 | Button | Action |
 | --- | --- |
 | `NHS:ON` / `NHS:OFF` | Toggle automatic howling suppression (also blue **USER** button) |
-| `CLEAR` | Clear all locked notch slots |
+| `CLEAR` | Clear all locked notch slots and reset Pre-Notch peak hold |
 | `GAIN -` / `GAIN +` | Scale digital loop gain `x0.8` / `x1.25` |
 | `Q:30` | Cycle notch `Q` (`20` -> `30` -> `60`) |
 | `DARK` / `LIGHT` | Toggle dark LCD theme / white print-ready theme |
 
 ### Serial Console (`USART1` 115200 8N1)
 
-`n` (toggle NHS), `c` (clear slots), `g`/`G` (loop gain `x0.8`/`x1.25`), `q` (cycle `Q`), `f` (freeze display), `t` (dark/light theme), `m` (mute speaker), `i` (input Auto/Mic/Line-In), `+`/`-` (output volume), `p` (status), `h` (help).
+`n` (toggle NHS), `c` (clear slots & peak hold), `g`/`G` (loop gain `x0.8`/`x1.25`), `q` (cycle `Q`), `k` (cycle Pre-Notch peak hold: `HOLD 3s` / `INF HOLD` / `INSTANT`), `f` (freeze display), `t` (dark/light theme), `m` (mute speaker), `i` (input Auto/Mic/Line-In), `+`/`-` (output volume), `p` (status), `h` (help).
 
 ## Build & Flash
 

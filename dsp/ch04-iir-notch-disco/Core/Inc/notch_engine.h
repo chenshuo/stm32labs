@@ -22,6 +22,13 @@
 #define NOTCH_MAX_SLOTS         6U          /* Up to 6 cascaded biquad notch filters */
 #define NOTCH_MIN_DB            (-90.0f)
 
+typedef enum {
+    NOTCH_PEAK_DECAY = 0,   /* 3 s hold then slow 4 dB/s decay (default) */
+    NOTCH_PEAK_INF,         /* Infinite peak hold until CLEAR */
+    NOTCH_PEAK_INSTANT,     /* Instantaneous spectrum (no hold) */
+    NOTCH_PEAK_MODE_COUNT
+} notch_peak_mode_t;
+
 typedef struct {
     uint8_t active;
     float   freq_hz;
@@ -54,6 +61,9 @@ typedef struct {
     float           fft_in[NOTCH_FFT_SIZE];
     float           fft_out[NOTCH_FFT_SIZE];
     float           in_mag_db[NOTCH_FFT_BINS];
+    float           in_peak_db[NOTCH_FFT_BINS];
+    uint16_t        in_peak_hold[NOTCH_FFT_BINS];
+    notch_peak_mode_t peak_mode;
     float           out_mag_db[NOTCH_FFT_BINS];
 
     /* Howling persistence tracker */
@@ -69,12 +79,16 @@ typedef struct {
 } notch_engine_t;
 
 extern const float k_notch_q_presets[3];
+extern const char *const k_notch_peak_mode_names[NOTCH_PEAK_MODE_COUNT];
 
 void    notch_engine_init(notch_engine_t *eng, float sample_rate_hz);
 void    notch_engine_set_nhs(notch_engine_t *eng, uint8_t enable);
 void    notch_engine_set_gain(notch_engine_t *eng, float gain);
 void    notch_engine_cycle_q(notch_engine_t *eng);
 void    notch_engine_set_q(notch_engine_t *eng, float q);
+void    notch_engine_set_peak_mode(notch_engine_t *eng, notch_peak_mode_t mode);
+void    notch_engine_cycle_peak_mode(notch_engine_t *eng);
+void    notch_engine_reset_peak_hold(notch_engine_t *eng);
 void    notch_engine_clear_slots(notch_engine_t *eng);
 int32_t notch_engine_add_slot(notch_engine_t *eng, float freq_hz);
 

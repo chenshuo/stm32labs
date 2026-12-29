@@ -202,7 +202,7 @@ static void draw_axes(const notch_ui_state_t *st)
     ui_fill_rect(fb, 0, 96, FB_UI_W, PLOT_Y0 - 96U, p->bg);
     fb_draw_text(fb, PLOT_X0, 100, "Pre/Post-Notch Spectrum (0-10 kHz)", &Font12, p->text, p->bg);
     fb_fill_rect(fb, 354, 104, 16, 3, p->pre_trace);
-    fb_draw_text(fb, 376, 100, "Pre-Notch (Input)", &Font12, p->muted, p->bg);
+    fb_draw_text(fb, 376, 100, "Pre-Notch (Peak)", &Font12, p->muted, p->bg);
     fb_fill_rect(fb, 514, 104, 16, 3, p->post_trace);
     fb_draw_text(fb, 536, 100, "Post-Notch (Out)", &Font12, p->muted, p->bg);
     fb_fill_rect(fb, 668, 104, 14, 3, p->notch_col);
@@ -259,7 +259,7 @@ static void draw_spectrum(const notch_engine_t *eng, const notch_ui_state_t *st)
         float in_db = NOTCH_MIN_DB;
         float out_db = NOTCH_MIN_DB;
         for (int32_t k = k0; k <= k1; k++) {
-            if (eng->in_mag_db[k] > in_db)   in_db = eng->in_mag_db[k];
+            if (eng->in_peak_db[k] > in_db)  in_db = eng->in_peak_db[k];
             if (eng->out_mag_db[k] > out_db) out_db = eng->out_mag_db[k];
         }
 
