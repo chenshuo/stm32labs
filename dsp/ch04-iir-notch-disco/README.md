@@ -109,6 +109,12 @@ Controls (USART1 115200 8N1, touchscreen, or blue USER button):
 
 </details>
 
+## Live Board Screenshot
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`) during a live closed-loop microphone-to-speaker howling test (`IN:MIC`, `NHS:ON`, `Q=30`). The amber `Pre-Notch (Peak)` trace holds the ~0 dBFS acoustic resonance near `1.38 kHz` (plus its `4.1 kHz` 3rd harmonic) while three automatically locked notch slots (`1376 Hz`, `1420 Hz`, `1326 Hz`) drive the live blue `Post-Notch (Out)` spectrum below `-75 dBFS`:
+
+![Live STM32F769I-DISCO closed-loop howling suppression](ch04-notch-howling-lcd.png)
+
 ## Pixel-Exact Screenshots & Offline Audio Test (No Camera Needed)
 
 ```bash

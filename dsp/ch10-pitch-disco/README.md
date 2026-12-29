@@ -123,6 +123,12 @@ Controls (USART1 115200 8N1, touchscreen, or blue USER button):
 
 </details>
 
+## Live Board Screenshot
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`) with a stepped melody played into Line-In (`SHIFT: +4st`, `WSOLA`, `IN: 495.6 Hz B4 +6c -> D#5`, `35.5% CPU`), showing the `3.8 s` input vs. shifted pitch trajectory (left) and the live YIN CMNDF curve `d'(tau)` locking at `tau = 32` (`496 Hz`, right):
+
+![Live STM32F769I-DISCO WSOLA pitch shift and YIN CMNDF](ch10-pitch-shift-lcd.png)
+
 ## Pixel-Exact Screenshots & Offline Audio Test (No Camera Needed)
 
 ### 1. Offline Host Renderer (`tools/render_wav.py`)

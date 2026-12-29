@@ -117,6 +117,12 @@ Controls (USART1 115200 8N1, touchscreen, or blue USER button):
 
 </details>
 
+## Live Board Screenshot
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`) with spoken Chinese poetry (*Chunxiao*) fed through Line-In (`Hann N = 1024`, `46.4 ms`, `df = 21.5 Hz`, `Scale: Log`, full `-8.0s .. 0.0s` waterfall with zero dropped columns):
+
+![Live STM32F769I-DISCO STFT spectrogram waterfall of spoken poetry](ch08-spec-poem-lcd.png)
+
 ## Pixel-Exact Screenshots (No Camera Needed)
 
 Two tools in `tools/` generate lossless 800x480 PNG screenshots without photographing the LCD:

@@ -119,6 +119,18 @@ fs=48000 Hz, B=256 (5.33 ms = 1152000 cyc/blk), 4-bit, 8-blk avg
 
 </details>
 
+## Live Board Screenshots
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`):
+
+- **9A Physical Aliasing (`HW:PA4`)**: `PA4` (`DAC1 @ 180 kHz`) wired directly to `PA6` (`ADC1 @ 8 kHz`) at `f_in = 6.50 kHz`, folding cleanly to `1.50 kHz (-3 dB)` in Nyquist Zone 2 (the smaller `-29 dB` spur at `2.50 kHz` is the physical `180 - 6.5 = 173.5 kHz` ZOH DAC image folded modulo 8 kHz):
+
+  ![Live STM32F769I-DISCO 9A physical PA4-to-PA6 aliasing at 6.5 kHz](ch09-alias-hw-lcd.png)
+
+- **9B 4-bit TPDF Dither + 1st-Order Noise Shaping (`1 - z^-1`)**: `1 kHz` test tone at `48 kHz`, pushing quantization noise out of the shaded `0-4 kHz` band (`-75..-78 dBFS` at `0.1-0.4 kHz`) toward `24 kHz` at `+20 dB/dec`:
+
+  ![Live STM32F769I-DISCO 9B 4-bit noise shaping spectrum](ch09-nshape-4bit-lcd.png)
+
 ## Offline Host Screenshot & WAV Renderer
 
 Compiles the exact same `samp_engine.c`, `samp_ui.c`, `dsp/common/fb_draw.h`, and ST `sFONT` bitmaps natively on Linux/macOS:

@@ -114,6 +114,12 @@ Controls (USART1 115200 8N1, touchscreen, or blue USER button):
 
 </details>
 
+## Live Board Screenshot
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`) with Oboe A4 (`440 Hz`) played into Line-In (`N = 2048`, `HANN`, `LIN 12k`, `df = 23.4 Hz`), locking onto the strongest 3rd harmonic at `f0 = 1320.5 Hz (E6 +3c, -28.0 dBFS)` with `THD = 9.4%` (`169,373` FFT cycles):
+
+![Live STM32F769I-DISCO 2048-pt Hann FFT spectrum of Oboe A4](ch07-fft-oboe-lcd.png)
+
 ## Pixel-Exact Screenshots (No Camera Needed)
 
 ### 1. Offline Host Renderer (`tools/render_wav.py`) - Feed Any `.wav` / `.flac` / Synthetic Tone

@@ -58,6 +58,12 @@ STM32_Programmer_CLI -c port=SWD -w build/Release/ch04-eq-disco.elf -v -rst
 | `s` / `h` | Print status / help |
 | `t` | Toggle color theme (`DARK` / white print-ready `LIGHT`; also tap top bar) |
 
+## Live Board Screenshot
+
+Captured directly from the STM32F769I-DISCO SDRAM framebuffer over ST-LINK SWD (`python3 ../common/dump_fb.py`) in light print theme with custom V-shape gains (`+7, +3, -3, -6, -2, +4, +7 dB`, `1 kHz` band selected, `CPU 6.2%`):
+
+![Live STM32F769I-DISCO 7-band IIR equalizer](ch04-eq-vshape-lcd.png)
+
 ## Pixel-Exact Screenshots (No Camera Needed)
 
 ```bash
