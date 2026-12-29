@@ -33,14 +33,16 @@ Real-time analog frequency response analyzer (`dsp/ch01-bode-disco`) built on **
 
 ## Hardware Setup & Breadboard Wiring
 
-Connect two standard **3.5 mm TRS stereo cables** cleanly to a small breadboard (or TRS breakout adapters):
+Connect two standard **3.5 mm TRS stereo cables** to a breadboard (or TRS breakout adapters). Because `CN7` outputs the exact same 48 kHz sine excitation on both `L` and `R`, wire `L → L` directly as the phase/amplitude reference $X(\mathrm{j}\omega)$ and route `R` through the grounded 2-port DUT (drawn as a general T-network; common RC/RLC low-pass circuits are the $Z_2 = 0$ special case) and an SPDT `MEAS / CAL` switch (or jumper wire):
 
-```text
-CN7 (Green Audio OUT, both L & R carry identical sine excitation)
-  ├──► Tip (or Ring) ──┬──► CN6 Tip  (Line-In Left  = Reference X)
-  │                    └──► [ DUT IN ] ──► DUT OUT ──► CN6 Ring (Line-In Right = DUT Y)
-  └──► Sleeve (GND) ────────┴────────────────────────────────────────┴──► CN6 Sleeve (GND)
-```
+![Bode plotter wiring diagram](bode-wiring.svg)
+
+- **`SW = MEAS`**: `CN6 R` measures the DUT output $Y(\mathrm{j}\omega)$, computing $H(\mathrm{j}\omega) = Y(\mathrm{j}\omega) / X(\mathrm{j}\omega)$.
+- **`SW = CAL` (Optional through calibration)**: `CN6 R` bypasses the DUT directly to `CN7 R`, so both `L → L` and `R → R` run straight through—calibrating out **both** DAC and ADC L/R gain/phase mismatch in a single sweep (keep DUT input impedance $\ge 1\,\text{k}\Omega$ so the parallel DUT load on `CN7 R` is negligible, or disconnect the DUT during calibration).
+
+> **Calibration Warning (Optional, but Harmful if Miswired)**:
+> - Through calibration is **optional**: dividing $Y/X$ already cancels the ~47-sample codec pipeline delay even with `CAL:OFF`, and the WM8994's symmetric L/R channels typically match within a few tenths of a dB without calibration.
+> - **Never run calibration with `SW` still on `MEAS` or with miswired cables**: the firmware will record $H_{\text{DUT}}(\mathrm{j}\omega)$ (or the wiring error) as the calibration baseline, distorting all subsequent measurements—or canceling the DUT out to a flat `0 dB / 0°` line. Press `k` over UART at any time to clear calibration back to unity.
 
 > **Impedance & Load Note**:
 > - WM8994 `IN1L` / `IN1R` Line-In presents **`~25 kΩ`** input resistance at `0 dB` gain (`0x29/0x2A = 0x0020`).
@@ -48,9 +50,9 @@ CN7 (Green Audio OUT, both L & R carry identical sine excitation)
 
 ### Recommended Test Circuits
 
-1. **Through Calibration (verify `0.0 dB`, `0.0°` flat line first)**:
-   - Wire **CN7 Tip** directly to **both** `CN6 Tip (L)` and `CN6 Ring (R)`.
-   - Trigger **Through Cal** (`c` over UART or hold Blue `USER` button `>= 1.2 s`).
+1. **Through Calibration *(optional — verify `0.0 dB`, `0.0°` flat line first)***:
+   - Flip **`SW` to `CAL`** (or temporarily jumper `CN7 Ring` directly to `CN6 Ring`, with `CN7 Tip` wired to `CN6 Tip`).
+   - Trigger **Through Cal** (`c` over UART or hold Blue `USER` button `>= 1.2 s`), then switch back to **`MEAS`** before measuring a DUT (or skip calibration and stay in `CAL:OFF`).
 2. **1st-Order RC Low-Pass (`fc ≈ 1.59 kHz`)**:
    - `R = 1 kΩ`, `C = 100 nF` (`0.1 µF`) -> expect `-3.0 dB` and `-45°` at `1.59 kHz`, rolling off at `-20 dB/dec` toward `-90°`.
 3. **Series RLC Resonant Peak / Low-Pass (`f0 ≈ 5.0 kHz`)**:
