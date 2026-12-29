@@ -97,7 +97,7 @@ Measured on **STM32F767ZIT6 @ 216 MHz** (`I-Cache ON`, `D-Cache OFF`, `arm-none-
 | FIR 127 taps | `arm_fir_f32` | 44,490 | 206.0 | 347.5 | 7.72% | 13.4x |
 | IIR 4th-order (2 SOS) | `arm_biquad_cascade_df2T_f32` | 3,308 | 15.3 | 25.8 | 0.57% | 1.0x |
 
-*Note: The firmware formats the tenths digit of `Cycles / Sample` with integer truncation rather than rounding (kept above to match the serial output and book Table 3.2); `Time / Block`, `48 kHz CPU %`, and `vs. IIR-4` are computed from `Cycles / 128 Samples`.*
+*Note: The firmware formats the tenths digit of `Cycles / Sample` with integer truncation rather than rounding (kept above to match the serial output and book Table 3.3); `Time / Block`, `48 kHz CPU %`, and `vs. IIR-4` are computed from `Cycles / 128 Samples`.*
 
 Key observations:
 
