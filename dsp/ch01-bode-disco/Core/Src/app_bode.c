@@ -2,6 +2,7 @@
 
 #include "bode_engine.h"
 #include "bode_ui.h"
+#include "disco_uart_tx.h"
 #include "main.h"
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_audio.h"
@@ -19,6 +20,7 @@
 
 #define HALF_STEREO_LEN     (BLOCK_SIZE * AUDIO_CHANNELS)
 #define FULL_STEREO_LEN     (HALF_STEREO_LEN * 2U)
+#define AUDIO_FIFO_SLOTS    4U
 
 typedef enum {
     BUF_NONE = 0,
@@ -28,29 +30,22 @@ typedef enum {
 
 extern SAI_HandleTypeDef haudio_in_sai;
 
-/* Circular double buffers in internal SRAM */
+/* Circular double buffers & lock-free SPSC RX FIFO in internal SRAM */
 static uint16_t          g_linein_buf[FULL_STEREO_LEN];
+static uint16_t          g_line_fifo[AUDIO_FIFO_SLOTS][HALF_STEREO_LEN];
+static uint16_t          g_zero_stereo[HALF_STEREO_LEN];
 static uint16_t          g_play_buf[FULL_STEREO_LEN];
 static DMA_HandleTypeDef g_hdma_sai_rx;
 
 static bode_engine_t     g_bode;
 
 static volatile buf_state_t g_tx_state = BUF_NONE;
+static volatile uint32_t    g_line_wr = 0U;
+static volatile uint32_t    g_line_rd = 0U;
+static volatile uint32_t    g_line_overflows = 0U;
+static volatile uint32_t    g_line_underflows = 0U;
 static volatile uint32_t    g_overruns = 0U;
 static uint32_t             g_last_block_cycles = 0U;
-
-/* ---------- UART printf hook (USART1 -> ST-LINK Virtual COM) ---------- */
-
-int __io_putchar(int ch)
-{
-    uint8_t c = (uint8_t)ch;
-    if (c == '\n') {
-        uint8_t cr = '\r';
-        HAL_UART_Transmit(&huart1, &cr, 1, 10);
-    }
-    HAL_UART_Transmit(&huart1, &c, 1, 10);
-    return ch;
-}
 
 static void fmt_signed_tenth(char *buf, size_t sz, float val)
 {
@@ -107,6 +102,33 @@ static void bode_codec_configure_linear(void)
     /* Set AIF1 ADC1 digital volume to exact 0.0 dB (0xC0) + AIF1ADC1_VU */
     AUDIO_IO_Write(addr, 0x0400U, 0x01C0U);
     AUDIO_IO_Write(addr, 0x0401U, 0x01C0U);
+
+    /* Explicit 128x high-performance oversampling on both ADC and DAC */
+    AUDIO_IO_Write(addr, 0x0620U, 0x0003U);
+}
+
+static void line_fifo_push(const uint16_t *src)
+{
+    if ((uint32_t)(g_line_wr - g_line_rd) >= AUDIO_FIFO_SLOTS) {
+        g_line_overflows++;
+        return;
+    }
+    memcpy(g_line_fifo[g_line_wr & (AUDIO_FIFO_SLOTS - 1U)], src,
+           HALF_STEREO_LEN * sizeof(uint16_t));
+    __DMB();
+    g_line_wr++;
+}
+
+static void linein_dma_half_cb(DMA_HandleTypeDef *hdma)
+{
+    (void)hdma;
+    line_fifo_push(&g_linein_buf[0]);
+}
+
+static void linein_dma_full_cb(DMA_HandleTypeDef *hdma)
+{
+    (void)hdma;
+    line_fifo_push(&g_linein_buf[HALF_STEREO_LEN]);
 }
 
 /* ---------- SAI1_Block_B Line-In Slave RX (sync to SAI1_Block_A TX) ---------- */
@@ -144,7 +166,9 @@ static void linein_sai_init(void)
     HAL_DMA_DeInit(&g_hdma_sai_rx);
     HAL_DMA_Init(&g_hdma_sai_rx);
 
-    /* TX half/full DMA interrupts drive the lockstep block processing */
+    /* Keep DMA2_Stream4 IRQ disabled until HAL_SAI_Receive_DMA() and custom
+     * callback assignment complete so BSP's HAL_SAI_Rx*Callback is bypassed. */
+    HAL_NVIC_SetPriority(AUDIO_IN_SAIx_DMAx_IRQ, AUDIO_OUT_IRQ_PREPRIO, 0);
     HAL_NVIC_DisableIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
 
     haudio_in_sai.Instance                    = AUDIO_IN_SAIx;
@@ -177,7 +201,6 @@ static void linein_sai_init(void)
     if (HAL_SAI_Init(&haudio_in_sai) != HAL_OK) {
         Error_Handler();
     }
-    __HAL_SAI_ENABLE(&haudio_in_sai);
 }
 
 /* ---------- BSP TX DMA Callbacks ---------- */
@@ -218,6 +241,7 @@ static void print_help(void)
     printf("  k       : Clear calibration (unity reference)\n");
     printf("  K       : Toggle Continuous <-> Single-Shot sweep\n");
     printf("  d / D   : Dump 81 measured points as CSV\n");
+    printf("  t / T   : Toggle color theme (DARK <-> white print LIGHT)\n");
     printf("  + / -   : Adjust drive amplitude (+10%% / -10%%, 10..90%%)\n");
     printf("  h / ?   : Show this help\n");
     printf("Button: Short press = Pause/Resume, Hold >= 1.2 s = Through Cal\n\n");
@@ -273,12 +297,14 @@ static void dump_csv(void)
 
 void app_bode_init(void)
 {
+    disco_uart_tx_init();
     dwt_init();
     BSP_LED_Init(LED_GREEN);
     BSP_LED_Init(LED_RED);
     BSP_PB_Init(BUTTON_WAKEUP, BUTTON_MODE_GPIO);
 
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
+    memset(g_zero_stereo, 0, sizeof(g_zero_stereo));
     memset(g_play_buf, 0, sizeof(g_play_buf));
 
     bode_engine_init(&g_bode, 1U);
@@ -297,20 +323,29 @@ void app_bode_init(void)
     BSP_AUDIO_OUT_SetAudioFrameSlot(CODEC_AUDIOFRAME_SLOT_02);
     bode_codec_configure_linear();
 
-    /* Arm SAI1_Block_B Slave RX synchronous to SAI1_Block_A before starting TX */
+    /* Configure SAI1_Block_B Slave RX synchronous to SAI1_Block_A */
     linein_sai_init();
-    if (HAL_SAI_Receive_DMA(&haudio_in_sai, (uint8_t *)g_linein_buf, FULL_STEREO_LEN) != HAL_OK) {
-        printf("ERROR: Line-In SAI RX DMA failed!\n");
-        BSP_LED_On(LED_RED);
-        Error_Handler();
-    }
 
     /* Pre-fill both halves of TX buffer so SAI TX starts seamlessly */
     bode_engine_process_block(&g_bode, NULL, (int16_t *)&g_play_buf[0], BLOCK_SIZE);
     bode_engine_process_block(&g_bode, NULL, (int16_t *)&g_play_buf[HALF_STEREO_LEN], BLOCK_SIZE);
 
     g_overruns = 0U;
+    g_line_wr = 0U;
+    g_line_rd = 0U;
+    g_line_overflows = 0U;
+    g_line_underflows = 0U;
     g_tx_state = BUF_NONE;
+
+    if (HAL_SAI_Receive_DMA(&haudio_in_sai, (uint8_t *)g_linein_buf, FULL_STEREO_LEN) != HAL_OK) {
+        printf("ERROR: Line-In SAI RX DMA failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+    g_hdma_sai_rx.XferHalfCpltCallback = linein_dma_half_cb;
+    g_hdma_sai_rx.XferCpltCallback = linein_dma_full_cb;
+    HAL_NVIC_ClearPendingIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
+    HAL_NVIC_EnableIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
 
     if (BSP_AUDIO_OUT_Play(g_play_buf, FULL_STEREO_LEN * sizeof(uint16_t)) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_OUT_Play failed!\n");
@@ -337,18 +372,33 @@ void app_bode_loop(void)
                               ? (int16_t *)&g_play_buf[0]
                               : (int16_t *)&g_play_buf[HALF_STEREO_LEN];
 
-        const int16_t *rx_src =
-            (__HAL_DMA_GET_COUNTER(&g_hdma_sai_rx) > HALF_STEREO_LEN)
-                ? (const int16_t *)&g_linein_buf[HALF_STEREO_LEN]
-                : (const int16_t *)&g_linein_buf[0];
+        if ((uint32_t)(g_line_wr - g_line_rd) > 2U) {
+            g_line_rd = g_line_wr - 1U;
+        }
+        const int16_t *rx_src = (const int16_t *)g_zero_stereo;
+        uint8_t line_popped = 0U;
+        if ((uint32_t)(g_line_wr - g_line_rd) > 0U) {
+            __DMB();
+            rx_src = (const int16_t *)g_line_fifo[g_line_rd & (AUDIO_FIFO_SLOTS - 1U)];
+            line_popped = 1U;
+        } else {
+            g_line_underflows++;
+        }
 
         uint32_t t0 = dwt_cycles();
         bode_engine_process_block(&g_bode, rx_src, tx_dst, BLOCK_SIZE);
         g_last_block_cycles = dwt_cycles() - t0;
+
+        if (line_popped) {
+            __DMB();
+            g_line_rd++;
+        }
     }
 
     /* 2. Incremental DSI LCD update for completed frequency points & badges */
-    bode_ui_update(&g_bode);
+    if (g_tx_state == BUF_NONE) {
+        bode_ui_update(&g_bode);
+    }
 
     /* 3. LED indicators & completion log */
     if (g_bode.running) {

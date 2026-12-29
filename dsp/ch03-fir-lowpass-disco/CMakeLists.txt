@@ -53,6 +53,9 @@ set(FASTBUILD ON CACHE BOOL "" FORCE)
 set(CMSISDSP_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMSIS_DSP_DIR}/Source ${CMAKE_BINARY_DIR}/CMSIS-DSP)
 
+# Compile CMSIS-DSP at -O2 to match app_fir.c (fair kernel comparison across Debug/Release)
+target_compile_options(CMSISDSP PRIVATE -O2)
+
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/app_fir.c
@@ -70,11 +73,12 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${BSP_DIR}/Components/wm8994/wm8994.c
 )
 
-# Keep UPOLA convolution loop optimized even under Debug preset
+# Keep FIR kernels and benchmark optimized at -O2 even under Debug preset
 set_source_files_properties(Core/Src/app_fir.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+    ${CMAKE_SOURCE_DIR}/../common
     ${BSP_DIR}/STM32F769I-Discovery
     ${BSP_DIR}/Components/Common
     ${BSP_DIR}/Components/wm8994

@@ -1,6 +1,7 @@
 #include "app_fir.h"
 
 #include "arm_math.h"
+#include "disco_uart_tx.h"
 #include "fir_coeffs.h"
 #include "main.h"
 #include "stm32f769i_discovery.h"
@@ -70,14 +71,19 @@ static const char *k_input_sel_names[INPUT_SEL_COUNT] = {
 #define LINEIN_DETECT_THRESH    0.015f  /* ~ -36 dBFS */
 #define LINEIN_ON_BLOCKS        8U      /* ~93 ms of signal to switch to Line-In */
 #define LINEIN_OFF_BLOCKS       258U    /* ~3.0 s of silence to fall back to Mic */
+#define AUDIO_FIFO_SLOTS        4U      /* Lock-free SPSC FIFOs decoupling RX DMA from SAI TX */
 
 extern SAI_HandleTypeDef haudio_in_sai;
+extern SAI_HandleTypeDef haudio_out_sai;
 
 /* DMA audio buffers in internal SRAM */
 static int32_t  g_scratch[SCRATCH_BUFF_SIZE];
 static uint16_t g_rec_buf[FULL_STEREO_LEN];
 static uint16_t g_linein_buf[FULL_STEREO_LEN];
 static uint16_t g_play_buf[FULL_STEREO_LEN];
+static uint16_t g_mic_fifo[AUDIO_FIFO_SLOTS][HALF_STEREO_LEN];
+static uint16_t g_line_fifo[AUDIO_FIFO_SLOTS][HALF_STEREO_LEN];
+static uint16_t g_zero_stereo[HALF_STEREO_LEN];
 static DMA_HandleTypeDef g_hdma_sai_rx;
 
 /* Working buffers in internal SRAM */
@@ -108,8 +114,17 @@ static float g_line_dc_x1 = 0.0f;
 static float g_line_dc_y1 = 0.0f;
 
 /* Runtime state */
-static volatile buf_state_t g_rec_state = BUF_NONE;
+static volatile buf_state_t g_tx_state = BUF_NONE;
+static volatile uint32_t    g_mic_wr = 0;
+static volatile uint32_t    g_mic_rd = 0;
+static volatile uint32_t    g_mic_overflows = 0;
+static volatile uint32_t    g_mic_underflows = 0;
+static volatile uint32_t    g_line_wr = 0;
+static volatile uint32_t    g_line_rd = 0;
+static volatile uint32_t    g_line_overflows = 0;
+static volatile uint32_t    g_line_underflows = 0;
 static volatile uint32_t    g_overruns = 0;
+static volatile uint32_t    g_bench_sink = 0;
 static uint8_t              g_audio_out_started = 0;
 static fir_mode_t           g_mode = MODE_DRY;
 static fir_engine_t         g_engine = ENGINE_CMSIS_F32;
@@ -122,19 +137,6 @@ static uint8_t              g_volume = 60;
 static uint32_t             g_fir_cycles = 0;
 static uint32_t             g_last_cycles = 0;
 static float                g_last_peak = 0.0f;
-
-/* ---------- UART printf hook (USART1 -> ST-LINK Virtual COM) ---------- */
-
-int __io_putchar(int ch)
-{
-    uint8_t c = (uint8_t)ch;
-    if (c == '\n') {
-        uint8_t cr = '\r';
-        HAL_UART_Transmit(&huart1, &cr, 1, 10);
-    }
-    HAL_UART_Transmit(&huart1, &c, 1, 10);
-    return ch;
-}
 
 /* ---------- Cortex-M7 DWT cycle counter ---------- */
 
@@ -153,22 +155,79 @@ static inline uint32_t dwt_cycles(void)
     return DWT->CYCCNT;
 }
 
-/* ---------- BSP Audio IN DMA callbacks ---------- */
+/* ---------- WM8994 Linear Line-In Register Cleanup ---------- */
+
+static void codec_configure_linein(void)
+{
+    const uint8_t addr = (uint8_t)AUDIO_I2C_ADDRESS;
+
+    /* Unmute IN1L/IN1R PGAs at 0 dB + IN1_VU latch */
+    AUDIO_IO_Write(addr, 0x0018U, 0x010BU);
+    AUDIO_IO_Write(addr, 0x001AU, 0x010BU);
+
+    /* IN1L/IN1R -> MIXIN unmuted, 0 dB gain (clears BSP +30 dB bit 4),
+     * and mute internal MIXOUT -> MIXIN feedback (bits [2:0] = 000) */
+    AUDIO_IO_Write(addr, 0x0029U, 0x0020U);
+    AUDIO_IO_Write(addr, 0x002AU, 0x0020U);
+
+    /* Keep 4 Hz ADC HPF, disable AIF1 DRC1 compressor */
+    AUDIO_IO_Write(addr, 0x0410U, 0x1800U);
+    AUDIO_IO_Write(addr, 0x0440U, 0x0000U);
+
+    /* Set AIF1 ADC1 digital volume to exact 0.0 dB (0xC0) + AIF1ADC1_VU */
+    AUDIO_IO_Write(addr, 0x0400U, 0x01C0U);
+    AUDIO_IO_Write(addr, 0x0401U, 0x01C0U);
+
+    /* Enable 128x high-performance oversampling on both ADC (bit 1) and DAC (bit 0) */
+    AUDIO_IO_Write(addr, 0x0620U, 0x0003U);
+}
+
+static void set_headphone_volume(uint8_t vol)
+{
+    BSP_AUDIO_OUT_SetVolume(vol);
+    /* wm8994_SetVolume() also overwrites ADC1 digital volume; restore 0.0 dB */
+    AUDIO_IO_Write((uint8_t)AUDIO_I2C_ADDRESS, 0x0400U, 0x01C0U);
+    AUDIO_IO_Write((uint8_t)AUDIO_I2C_ADDRESS, 0x0401U, 0x01C0U);
+}
+
+/* ---------- BSP Audio IN/OUT DMA callbacks ---------- */
+
+static void mic_fifo_push(const uint16_t *src)
+{
+    if ((uint32_t)(g_mic_wr - g_mic_rd) >= AUDIO_FIFO_SLOTS) {
+        g_mic_overflows++;
+        return;
+    }
+    memcpy(g_mic_fifo[g_mic_wr & (AUDIO_FIFO_SLOTS - 1U)], src,
+           HALF_STEREO_LEN * sizeof(uint16_t));
+    __DMB();
+    g_mic_wr++;
+}
 
 void BSP_AUDIO_IN_HalfTransfer_CallBack(void)
 {
-    if (g_rec_state != BUF_NONE) {
-        g_overruns++;
-    }
-    g_rec_state = BUF_HALF;
+    mic_fifo_push(&g_rec_buf[0]);
 }
 
 void BSP_AUDIO_IN_TransferComplete_CallBack(void)
 {
-    if (g_rec_state != BUF_NONE) {
+    mic_fifo_push(&g_rec_buf[HALF_STEREO_LEN]);
+}
+
+void BSP_AUDIO_OUT_HalfTransfer_CallBack(void)
+{
+    if (g_tx_state != BUF_NONE) {
         g_overruns++;
     }
-    g_rec_state = BUF_FULL;
+    g_tx_state = BUF_HALF;
+}
+
+void BSP_AUDIO_OUT_TransferComplete_CallBack(void)
+{
+    if (g_tx_state != BUF_NONE) {
+        g_overruns++;
+    }
+    g_tx_state = BUF_FULL;
 }
 
 void BSP_AUDIO_IN_Error_CallBack(void)
@@ -181,7 +240,51 @@ void BSP_AUDIO_OUT_Error_CallBack(void)
     BSP_LED_On(LED_RED);
 }
 
-/* ---------- SAI1_Block_B (WM8994 Line-In) Slave Synchronous RX ---------- */
+static void line_fifo_push(const uint16_t *src)
+{
+    if ((uint32_t)(g_line_wr - g_line_rd) >= AUDIO_FIFO_SLOTS) {
+        g_line_overflows++;
+        return;
+    }
+    memcpy(g_line_fifo[g_line_wr & (AUDIO_FIFO_SLOTS - 1U)], src,
+           HALF_STEREO_LEN * sizeof(uint16_t));
+    __DMB();
+    g_line_wr++;
+}
+
+static void linein_dma_half_cb(DMA_HandleTypeDef *hdma)
+{
+    (void)hdma;
+    line_fifo_push(&g_linein_buf[0]);
+}
+
+static void linein_dma_full_cb(DMA_HandleTypeDef *hdma)
+{
+    (void)hdma;
+    line_fifo_push(&g_linein_buf[HALF_STEREO_LEN]);
+}
+
+/* ---------- SAI1_Block_A I2S-64 Reconfig & Block_B Slave Sync RX ---------- */
+
+static void sai_out_reconfig_i2s64(void)
+{
+    /* Override BSP SAIx_Out_Init() defaults (FrameLength=128, RISINGEDGE TX):
+     * 1. FALLINGEDGE TX (CKSTR=1) drives SD/FS on BCLK falling edge so WM8994
+     *    latches cleanly on BCLK rising edge (satisfies t_DS=32ns, t_DH=10ns).
+     * 2. FrameLength=64 / ActiveFrameLength=32 matches synchronous SAI1_Block_B
+     *    RX bit-for-bit (standard 64fs I2S, slots 0 & 2 = Left & Right). */
+    __HAL_SAI_DISABLE(&haudio_out_sai);
+    haudio_out_sai.Init.ClockStrobing          = SAI_CLOCKSTROBING_FALLINGEDGE;
+    haudio_out_sai.FrameInit.FrameLength       = 64;
+    haudio_out_sai.FrameInit.ActiveFrameLength = 32;
+    haudio_out_sai.SlotInit.SlotSize           = SAI_SLOTSIZE_DATASIZE;
+    haudio_out_sai.SlotInit.SlotNumber         = 4;
+    haudio_out_sai.SlotInit.SlotActive         = CODEC_AUDIOFRAME_SLOT_02;
+    if (HAL_SAI_Init(&haudio_out_sai) != HAL_OK) {
+        Error_Handler();
+    }
+    __HAL_SAI_ENABLE(&haudio_out_sai);
+}
 
 static void linein_sai_init(void)
 {
@@ -216,8 +319,9 @@ static void linein_sai_init(void)
     HAL_DMA_DeInit(&g_hdma_sai_rx);
     HAL_DMA_Init(&g_hdma_sai_rx);
 
-    /* Keep DMA2_Stream4 IRQ disabled: circular DMA fills g_linein_buf silently
-     * in lockstep with SAI1_Block_A; we select the inactive half via NDTR. */
+    /* Keep DMA2_Stream4 IRQ disabled until HAL_SAI_Receive_DMA() and custom
+     * callback assignment complete so BSP's HAL_SAI_Rx*Callback is bypassed. */
+    HAL_NVIC_SetPriority(AUDIO_IN_SAIx_DMAx_IRQ, AUDIO_OUT_IRQ_PREPRIO, 0);
     HAL_NVIC_DisableIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
 
     haudio_in_sai.Instance                    = AUDIO_IN_SAIx;
@@ -250,7 +354,6 @@ static void linein_sai_init(void)
     if (HAL_SAI_Init(&haudio_in_sai) != HAL_OK) {
         Error_Handler();
     }
-    __HAL_SAI_ENABLE(&haudio_in_sai);
 }
 
 /* ---------- FIR filtering helpers ---------- */
@@ -285,17 +388,13 @@ static void fir_naive_f32(const float *coeffs_rev,
 
 /* ---------- Audio processing block ---------- */
 
-static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
+static void process_audio_block(const uint16_t *in_stereo,
+                                const uint16_t *line_stereo,
+                                uint16_t *out_stereo)
 {
     uint32_t t0 = dwt_cycles();
     float mic_peak = 0.0f;
     float line_peak = 0.0f;
-
-    /* Read the inactive half of the circular SAI1_Block_B Line-In DMA buffer */
-    const uint16_t *line_stereo =
-        (__HAL_DMA_GET_COUNTER(&g_hdma_sai_rx) > HALF_STEREO_LEN)
-            ? &g_linein_buf[HALF_STEREO_LEN]
-            : &g_linein_buf[0];
 
     /* 1a. Line-In stereo -> mono float + 1-pole DC blocker & signal-present detect */
     for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
@@ -338,7 +437,7 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
         for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
             int32_t l = (int16_t)in_stereo[2U * i];
             int32_t r = (int16_t)in_stereo[2U * i + 1U];
-            float x = (float)(l + r) * (2.0f / 32768.0f);
+            float x = (float)(l + r) * (1.0f / 32768.0f);
             float y = x - g_dc_x1 + 0.995f * g_dc_y1;
             g_dc_x1 = x;
             g_dc_y1 = y;
@@ -392,7 +491,118 @@ static void process_audio_block(const uint16_t *in_stereo, uint16_t *out_stereo)
     g_last_cycles = dwt_cycles() - t0;
 }
 
-/* ---------- Console helpers ---------- */
+/* ---------- Benchmark & Console helpers ---------- */
+
+static void print_bench_row(const char *label, uint32_t taps, uint32_t cyc)
+{
+    const uint64_t budget = 2507755ULL;
+    const uint64_t macs = (uint64_t)BLOCK_SIZE * taps;
+    uint32_t cyc_samp_x10 = (uint32_t)(((uint64_t)cyc * 10ULL + (BLOCK_SIZE / 2U)) / BLOCK_SIZE);
+    uint32_t cyc_tap_x100 = (uint32_t)(((uint64_t)cyc * 100ULL + (macs / 2ULL)) / macs);
+    uint32_t pct_x100 = (uint32_t)(((uint64_t)cyc * 10000ULL + (budget / 2ULL)) / budget);
+
+    printf("  %s : %6lu cyc | %4lu.%lu cyc/samp | %lu.%02lu cyc/tap | %2lu.%02lu%%\n",
+           label,
+           (unsigned long)cyc,
+           (unsigned long)(cyc_samp_x10 / 10U),
+           (unsigned long)(cyc_samp_x10 % 10U),
+           (unsigned long)(cyc_tap_x100 / 100U),
+           (unsigned long)(cyc_tap_x100 % 100U),
+           (unsigned long)(pct_x100 / 100U),
+           (unsigned long)(pct_x100 % 100U));
+}
+
+static void run_benchmark(void)
+{
+    static float in_f32[BLOCK_SIZE];
+    static float out_f32[BLOCK_SIZE];
+    static q15_t in_q15[BLOCK_SIZE];
+    static q15_t out_q15[BLOCK_SIZE];
+    static float st_f32[FIR_MAX_TAPS + BLOCK_SIZE];
+    static q15_t st_q15[FIR_MAX_TAPS + BLOCK_SIZE];
+    static float st_naive[FIR_MAX_TAPS + BLOCK_SIZE];
+
+    for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
+        float v = 0.5f * sinf(2.0f * 3.14159265f * 1000.0f * (float)i / 22050.0f);
+        in_f32[i] = v;
+        in_q15[i] = (q15_t)__SSAT((int32_t)(v * 32768.0f), 16);
+    }
+
+    printf("\n=== Chapter 3 FIR Kernel Benchmark (B=%u @ 216 MHz, fs=22050 Hz, -O2) ===\n",
+           (unsigned)BLOCK_SIZE);
+
+    arm_fir_instance_f32 fir_f32;
+    arm_fir_instance_q15 fir_q15;
+    uint32_t t0, cyc;
+
+    /* LPF 128 taps */
+    memset(st_f32, 0, sizeof(st_f32));
+    arm_fir_init_f32(&fir_f32, FIR_LP_TAPS, fir_lp_f32, st_f32, BLOCK_SIZE);
+    arm_fir_f32(&fir_f32, in_f32, out_f32, BLOCK_SIZE);
+    __disable_irq();
+    t0 = dwt_cycles();
+    arm_fir_f32(&fir_f32, in_f32, out_f32, BLOCK_SIZE);
+    cyc = dwt_cycles() - t0;
+    __enable_irq();
+    g_bench_sink ^= (uint32_t)(int32_t)(out_f32[0] * 32768.0f);
+    print_bench_row("LPF 128t  CMSIS_F32 (arm_fir_f32)", FIR_LP_TAPS, cyc);
+
+    memset(st_q15, 0, sizeof(st_q15));
+    arm_fir_init_q15(&fir_q15, FIR_LP_TAPS, fir_lp_q15, st_q15, BLOCK_SIZE);
+    arm_fir_q15(&fir_q15, in_q15, out_q15, BLOCK_SIZE);
+    __disable_irq();
+    t0 = dwt_cycles();
+    arm_fir_q15(&fir_q15, in_q15, out_q15, BLOCK_SIZE);
+    cyc = dwt_cycles() - t0;
+    __enable_irq();
+    g_bench_sink ^= (uint32_t)out_q15[0];
+    print_bench_row("LPF 128t  CMSIS_Q15 (arm_fir_q15)", FIR_LP_TAPS, cyc);
+
+    memset(st_naive, 0, sizeof(st_naive));
+    fir_naive_f32(fir_lp_f32, FIR_LP_TAPS, st_naive, in_f32, out_f32);
+    __disable_irq();
+    t0 = dwt_cycles();
+    fir_naive_f32(fir_lp_f32, FIR_LP_TAPS, st_naive, in_f32, out_f32);
+    cyc = dwt_cycles() - t0;
+    __enable_irq();
+    g_bench_sink ^= (uint32_t)(int32_t)(out_f32[0] * 32768.0f);
+    print_bench_row("LPF 128t  NAIVE_C   (2-loop f32) ", FIR_LP_TAPS, cyc);
+
+    /* BPF 257 taps (Q15 padded to 258; divide cyc/tap by 257 for fair comparison) */
+    memset(st_f32, 0, sizeof(st_f32));
+    arm_fir_init_f32(&fir_f32, FIR_BP_TAPS, fir_bp_f32, st_f32, BLOCK_SIZE);
+    arm_fir_f32(&fir_f32, in_f32, out_f32, BLOCK_SIZE);
+    __disable_irq();
+    t0 = dwt_cycles();
+    arm_fir_f32(&fir_f32, in_f32, out_f32, BLOCK_SIZE);
+    cyc = dwt_cycles() - t0;
+    __enable_irq();
+    g_bench_sink ^= (uint32_t)(int32_t)(out_f32[0] * 32768.0f);
+    print_bench_row("BPF 257t  CMSIS_F32 (arm_fir_f32)", FIR_BP_TAPS, cyc);
+
+    memset(st_q15, 0, sizeof(st_q15));
+    arm_fir_init_q15(&fir_q15, FIR_BP_Q15_TAPS, fir_bp_q15, st_q15, BLOCK_SIZE);
+    arm_fir_q15(&fir_q15, in_q15, out_q15, BLOCK_SIZE);
+    __disable_irq();
+    t0 = dwt_cycles();
+    arm_fir_q15(&fir_q15, in_q15, out_q15, BLOCK_SIZE);
+    cyc = dwt_cycles() - t0;
+    __enable_irq();
+    g_bench_sink ^= (uint32_t)out_q15[0];
+    print_bench_row("BPF 257t  CMSIS_Q15 (arm_fir_q15)", FIR_BP_TAPS, cyc);
+
+    memset(st_naive, 0, sizeof(st_naive));
+    fir_naive_f32(fir_bp_f32, FIR_BP_TAPS, st_naive, in_f32, out_f32);
+    __disable_irq();
+    t0 = dwt_cycles();
+    fir_naive_f32(fir_bp_f32, FIR_BP_TAPS, st_naive, in_f32, out_f32);
+    cyc = dwt_cycles() - t0;
+    __enable_irq();
+    g_bench_sink ^= (uint32_t)(int32_t)(out_f32[0] * 32768.0f);
+    print_bench_row("BPF 257t  NAIVE_C   (2-loop f32) ", FIR_BP_TAPS, cyc);
+
+    printf("===========================================================================\n\n");
+}
 
 static void print_status(void)
 {
@@ -400,7 +610,7 @@ static void print_status(void)
     const uint32_t budget = 2507755UL;
     uint32_t pct_x100 = (uint32_t)(((uint64_t)g_last_cycles * 10000ULL) / budget);
     uint32_t peak_pct = (uint32_t)(g_last_peak * 100.0f);
-    printf("[FIR] m=%d eng=%s in=%s v=%u fir=%lu tot=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu\n",
+    printf("[FIR] m=%d eng=%s in=%s v=%u fir=%lu tot=%lu (%lu.%02lu%%) pk=%lu%% ovr=%lu lu=%lu\n",
            (int)g_mode,
            k_engine_names[g_engine],
            g_active_linein ? "LINE" : "MIC",
@@ -410,7 +620,8 @@ static void print_status(void)
            (unsigned long)(pct_x100 / 100U),
            (unsigned long)(pct_x100 % 100U),
            (unsigned long)peak_pct,
-           (unsigned long)g_overruns);
+           (unsigned long)g_overruns,
+           (unsigned long)(g_line_underflows + g_line_overflows));
 }
 
 static void set_mode(fir_mode_t m)
@@ -441,6 +652,7 @@ static void print_help(void)
     printf("  e   : Cycle FIR engine (CMSIS_F32 / CMSIS_Q15 / NAIVE_C)\n");
     printf("  i   : Cycle input source (Auto / Mic / Line-In)\n");
     printf("  +/- : Headphone volume +/- 5 (current: %u)\n", (unsigned)g_volume);
+    printf("  r   : Re-run DWT FIR kernel benchmark\n");
     printf("  p   : Print FIR & total CPU load\n");
     printf("  h   : Show this help\n\n");
 }
@@ -449,6 +661,7 @@ static void print_help(void)
 
 void app_fir_init(void)
 {
+    disco_uart_tx_init();
     dwt_init();
     BSP_LED_Init(LED_GREEN);
     BSP_LED_Init(LED_RED);
@@ -458,6 +671,8 @@ void app_fir_init(void)
     printf("fs=22050 Hz, B=%u (11.61 ms), LPF=%u taps, BPF=%u taps\n",
            (unsigned)BLOCK_SIZE, (unsigned)FIR_LP_TAPS, (unsigned)FIR_BP_TAPS);
     printf("PLEASE WEAR HEADPHONES (3.5 mm jack) to avoid acoustic feedback!\n");
+
+    run_benchmark();
 
     fir_states_reset();
     arm_fir_init_f32(&g_fir_lp_f32, FIR_LP_TAPS, fir_lp_f32, g_fir_lp_f32_state, BLOCK_SIZE);
@@ -473,26 +688,10 @@ void app_fir_init(void)
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
     memset(g_play_buf, 0, sizeof(g_play_buf));
+    memset(g_zero_stereo, 0, sizeof(g_zero_stereo));
 
-    /* Initialize WM8994 (Headphone OUT + Line-In IN1) and SAI1_Block_A Master TX
-     * BEFORE starting recording so init delays and PLLI2S setup cannot disturb DMA phase. */
-    if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE | INPUT_DEVICE_INPUT_LINE_1,
-                           g_volume, AUDIO_FS) != AUDIO_OK) {
-        printf("ERROR: BSP_AUDIO_OUT_Init failed!\n");
-        BSP_LED_On(LED_RED);
-        Error_Handler();
-    }
-    BSP_AUDIO_OUT_SetAudioFrameSlot(CODEC_AUDIOFRAME_SLOT_02);
-
-    /* Start SAI1_Block_B Slave RX synchronous to SAI1_Block_A for 3.5 mm Line-In */
-    linein_sai_init();
-    if (HAL_SAI_Receive_DMA(&haudio_in_sai, (uint8_t *)g_linein_buf, FULL_STEREO_LEN) != HAL_OK) {
-        printf("ERROR: Line-In SAI RX DMA failed!\n");
-        BSP_LED_On(LED_RED);
-        Error_Handler();
-    }
-
-    /* Initialize DFSDM1 for onboard stereo PDM microphones */
+    /* Initialize DFSDM1 first so BSP_AUDIO_OUT_Init() is the final PLLI2S
+     * configurator and SAI1/WM8994 never see a PLLI2S disable/restart glitch. */
     if (BSP_AUDIO_IN_Init(AUDIO_FS, DEFAULT_AUDIO_IN_BIT_RESOLUTION, AUDIO_CHANNELS) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_IN_Init failed!\n");
         BSP_LED_On(LED_RED);
@@ -500,16 +699,59 @@ void app_fir_init(void)
     }
     BSP_AUDIO_IN_AllocScratch(g_scratch, SCRATCH_BUFF_SIZE);
 
+    /* Initialize WM8994 (Headphone OUT + Line-In IN1) and SAI1_Block_A Master TX */
+    if (BSP_AUDIO_OUT_Init(OUTPUT_DEVICE_HEADPHONE | INPUT_DEVICE_INPUT_LINE_1,
+                           g_volume, AUDIO_FS) != AUDIO_OK) {
+        printf("ERROR: BSP_AUDIO_OUT_Init failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+    sai_out_reconfig_i2s64();
+    codec_configure_linein();
+
+    /* Configure SAI1_Block_B Slave RX synchronous to SAI1_Block_A (started below) */
+    linein_sai_init();
+
     print_help();
     set_mode(MODE_DRY);
 
     g_overruns = 0;
-    g_rec_state = BUF_NONE;
+    g_mic_wr = 0;
+    g_mic_rd = 0;
+    g_mic_overflows = 0;
+    g_mic_underflows = 0;
+    g_line_wr = 0;
+    g_line_rd = 0;
+    g_line_overflows = 0;
+    g_line_underflows = 0;
+    g_tx_state = BUF_NONE;
     if (BSP_AUDIO_IN_Record(g_rec_buf, FULL_STEREO_LEN) != AUDIO_OK) {
         printf("ERROR: BSP_AUDIO_IN_Record failed!\n");
         BSP_LED_On(LED_RED);
         Error_Handler();
     }
+    if (HAL_SAI_Receive_DMA(&haudio_in_sai, (uint8_t *)g_linein_buf, FULL_STEREO_LEN) != HAL_OK) {
+        printf("ERROR: Line-In SAI RX DMA failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+    g_hdma_sai_rx.XferHalfCpltCallback = linein_dma_half_cb;
+    g_hdma_sai_rx.XferCpltCallback = linein_dma_full_cb;
+    HAL_NVIC_ClearPendingIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
+    HAL_NVIC_EnableIRQ(AUDIO_IN_SAIx_DMAx_IRQ);
+
+    /* Prime 1 PDM mic block before starting SAI TX so the FIFO stays centered */
+    uint32_t wait_start = HAL_GetTick();
+    while ((uint32_t)(g_mic_wr - g_mic_rd) == 0U &&
+           (HAL_GetTick() - wait_start) < 200U) {
+    }
+
+    if (BSP_AUDIO_OUT_Play(g_play_buf, FULL_STEREO_LEN * sizeof(uint16_t)) != AUDIO_OK) {
+        printf("ERROR: BSP_AUDIO_OUT_Play failed!\n");
+        BSP_LED_On(LED_RED);
+        Error_Handler();
+    }
+    g_audio_out_started = 1;
 }
 
 void app_fir_loop(void)
@@ -518,18 +760,48 @@ void app_fir_loop(void)
     static uint32_t last_btn_tick = 0;
     static uint32_t last_stat_tick = 0;
 
-    buf_state_t state = g_rec_state;
+    buf_state_t state = g_tx_state;
     if (state != BUF_NONE) {
-        g_rec_state = BUF_NONE;
+        g_tx_state = BUF_NONE;
 
-        if (state == BUF_HALF) {
-            process_audio_block(&g_rec_buf[0], &g_play_buf[0]);
-            if (!g_audio_out_started) {
-                BSP_AUDIO_OUT_Play(g_play_buf, FULL_STEREO_LEN * sizeof(uint16_t));
-                g_audio_out_started = 1;
-            }
+        uint16_t *out_stereo = (state == BUF_HALF)
+                                   ? &g_play_buf[0]
+                                   : &g_play_buf[HALF_STEREO_LEN];
+        if ((uint32_t)(g_mic_wr - g_mic_rd) > 2U) {
+            g_mic_rd = g_mic_wr - 1U;
+        }
+        const uint16_t *mic_stereo = g_zero_stereo;
+        uint8_t mic_popped = 0;
+        if ((uint32_t)(g_mic_wr - g_mic_rd) > 0U) {
+            __DMB();
+            mic_stereo = g_mic_fifo[g_mic_rd & (AUDIO_FIFO_SLOTS - 1U)];
+            mic_popped = 1;
         } else {
-            process_audio_block(&g_rec_buf[HALF_STEREO_LEN], &g_play_buf[HALF_STEREO_LEN]);
+            g_mic_underflows++;
+        }
+
+        if ((uint32_t)(g_line_wr - g_line_rd) > 2U) {
+            g_line_rd = g_line_wr - 1U;
+        }
+        const uint16_t *line_stereo = g_zero_stereo;
+        uint8_t line_popped = 0;
+        if ((uint32_t)(g_line_wr - g_line_rd) > 0U) {
+            __DMB();
+            line_stereo = g_line_fifo[g_line_rd & (AUDIO_FIFO_SLOTS - 1U)];
+            line_popped = 1;
+        } else {
+            g_line_underflows++;
+        }
+
+        process_audio_block(mic_stereo, line_stereo, out_stereo);
+
+        if (mic_popped) {
+            __DMB();
+            g_mic_rd++;
+        }
+        if (line_popped) {
+            __DMB();
+            g_line_rd++;
         }
     }
 
@@ -569,12 +841,14 @@ void app_fir_loop(void)
             printf("[INPUT] mode=%s\n", k_input_sel_names[g_input_sel]);
         } else if (ch == '+' || ch == '=') {
             if (g_volume <= 90) g_volume += 5;
-            if (g_audio_out_started) BSP_AUDIO_OUT_SetVolume(g_volume);
+            if (g_audio_out_started) set_headphone_volume(g_volume);
             print_status();
         } else if (ch == '-' || ch == '_') {
             if (g_volume >= 5) g_volume -= 5;
-            if (g_audio_out_started) BSP_AUDIO_OUT_SetVolume(g_volume);
+            if (g_audio_out_started) set_headphone_volume(g_volume);
             print_status();
+        } else if (ch == 'r' || ch == 'R') {
+            run_benchmark();
         } else if (ch == 'p' || ch == 'P') {
             print_status();
         } else if (ch == 'h' || ch == 'H') {

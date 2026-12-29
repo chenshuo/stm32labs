@@ -307,18 +307,18 @@ uint32_t wm8994_Init(uint16_t DeviceAddr, uint16_t OutputInputDevice, uint8_t Vo
       /* IN1LN_TO_IN1L, IN1LP_TO_VMID, IN1RN_TO_IN1R, IN1RP_TO_VMID */
       counter += CODEC_IO_Write(DeviceAddr, 0x28, 0x0011);
 
-      /* Disable mute on IN1L_TO_MIXINL and +30dB on IN1L PGA output */
-      counter += CODEC_IO_Write(DeviceAddr, 0x29, 0x0035);
+      /* Unmute IN1L_TO_MIXINL at 0dB, mute MIXOUTL->MIXINL feedback */
+      counter += CODEC_IO_Write(DeviceAddr, 0x29, 0x0020);
 
-      /* Disable mute on IN1R_TO_MIXINL, Gain = +30dB */
-      counter += CODEC_IO_Write(DeviceAddr, 0x2A, 0x0035);
+      /* Unmute IN1R_TO_MIXINR at 0dB, mute MIXOUTR->MIXINR feedback */
+      counter += CODEC_IO_Write(DeviceAddr, 0x2A, 0x0020);
 
       /* Enable AIF1ADC1 (Left), Enable AIF1ADC1 (Right)
        * Enable Left ADC, Enable Right ADC */
       counter += CODEC_IO_Write(DeviceAddr, 0x04, 0x0303);
 
-      /* Enable AIF1 DRC1 Signal Detect & DRC in AIF1ADC1 Left/Right Timeslot 0 */
-      counter += CODEC_IO_Write(DeviceAddr, 0x440, 0x00DB);
+      /* Disable AIF1 DRC1 compressor for linear Line-In capture */
+      counter += CODEC_IO_Write(DeviceAddr, 0x440, 0x0000);
 
       /* Enable IN1L and IN1R, Disable IN2L and IN2R, Enable Thermal sensor & shutdown */
       counter += CODEC_IO_Write(DeviceAddr, 0x02, 0x6350);
@@ -578,6 +578,9 @@ uint32_t wm8994_Init(uint16_t DeviceAddr, uint16_t OutputInputDevice, uint8_t Vo
     /* Unmute the AIF1 Timeslot 1 DAC2 path */
     counter += CODEC_IO_Write(DeviceAddr, 0x422, 0x0010);
     
+    /* Enable 128x high-performance DAC oversampling */
+    counter += CODEC_IO_Write(DeviceAddr, 0x620, 0x0001);
+
     /* Volume Control */
     wm8994_SetVolume(DeviceAddr, Volume);
   }
@@ -590,8 +593,8 @@ uint32_t wm8994_Init(uint16_t DeviceAddr, uint16_t OutputInputDevice, uint8_t Vo
       power_mgnt_reg_1 |= 0x0013;
       counter += CODEC_IO_Write(DeviceAddr, 0x01, power_mgnt_reg_1);
 
-      /* ADC oversample enable */
-      counter += CODEC_IO_Write(DeviceAddr, 0x620, 0x0002);
+      /* ADC and DAC 128x oversample enable */
+      counter += CODEC_IO_Write(DeviceAddr, 0x620, 0x0003);
 
       /* AIF ADC2 HPF enable, HPF cut = voice mode 1 fc=127Hz at fs=8kHz */
       counter += CODEC_IO_Write(DeviceAddr, 0x411, 0x3800);
@@ -602,8 +605,8 @@ uint32_t wm8994_Init(uint16_t DeviceAddr, uint16_t OutputInputDevice, uint8_t Vo
       power_mgnt_reg_1 |= 0x0013;
       counter += CODEC_IO_Write(DeviceAddr, 0x01, power_mgnt_reg_1);
 
-      /* ADC oversample enable */
-      counter += CODEC_IO_Write(DeviceAddr, 0x620, 0x0002);
+      /* ADC and DAC 128x oversample enable */
+      counter += CODEC_IO_Write(DeviceAddr, 0x620, 0x0003);
     
       /* AIF ADC1 HPF enable, HPF cut = voice mode 1 fc=127Hz at fs=8kHz */
       counter += CODEC_IO_Write(DeviceAddr, 0x410, 0x1800);
@@ -614,14 +617,21 @@ uint32_t wm8994_Init(uint16_t DeviceAddr, uint16_t OutputInputDevice, uint8_t Vo
     else if ((input_device == INPUT_DEVICE_INPUT_LINE_1) || (input_device == INPUT_DEVICE_INPUT_LINE_2))
     {
 
-      /* Disable mute on IN1L, IN1L Volume = +0dB */
-      counter += CODEC_IO_Write(DeviceAddr, 0x18, 0x000B);
+      /* Disable mute on IN1L, IN1L Volume = +0dB + IN1_VU latch */
+      counter += CODEC_IO_Write(DeviceAddr, 0x18, 0x010B);
 
-      /* Disable mute on IN1R, IN1R Volume = +0dB */
-      counter += CODEC_IO_Write(DeviceAddr, 0x1A, 0x000B);
+      /* Disable mute on IN1R, IN1R Volume = +0dB + IN1_VU latch */
+      counter += CODEC_IO_Write(DeviceAddr, 0x1A, 0x010B);
+
+      /* ADC and DAC 128x high-performance oversample enable */
+      counter += CODEC_IO_Write(DeviceAddr, 0x620, 0x0003);
 
       /* AIF ADC1 HPF enable, HPF cut = hifi mode fc=4Hz at fs=48kHz */
       counter += CODEC_IO_Write(DeviceAddr, 0x410, 0x1800);
+
+      /* Exact 0.0 dB AIF1 ADC1 digital volume + AIF1ADC1_VU latch */
+      counter += CODEC_IO_Write(DeviceAddr, 0x400, 0x01C0);
+      counter += CODEC_IO_Write(DeviceAddr, 0x401, 0x01C0);
     }
     /* Volume Control */
     wm8994_SetVolume(DeviceAddr, Volume);
@@ -814,8 +824,9 @@ uint32_t wm8994_SetVolume(uint16_t DeviceAddr, uint8_t Volume)
     }
   }
 
-  /* Input volume */
-  if (inputEnabled != 0)
+  /* Input volume (only when used input-only so headphone volume changes
+   * never overwrite Line-In ADC1 digital unity gain) */
+  if (inputEnabled != 0 && outputEnabled == 0)
   {
     convertedvol = VOLUME_IN_CONVERT(Volume);
 

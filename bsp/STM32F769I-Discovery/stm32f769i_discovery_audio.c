@@ -169,7 +169,7 @@ typedef struct
       : (__FREQUENCY__ == AUDIO_FREQUENCY_22K) ? 128 \
       : (__FREQUENCY__ == AUDIO_FREQUENCY_32K) ? 64 \
       : (__FREQUENCY__ == AUDIO_FREQUENCY_44K) ? 64  \
-      : (__FREQUENCY__ == AUDIO_FREQUENCY_48K) ? 40 : 20  \
+      : (__FREQUENCY__ == AUDIO_FREQUENCY_48K) ? 64 : 20  \
 
 #define DFSDM_CLOCK_DIVIDER(__FREQUENCY__) \
         (__FREQUENCY__ == AUDIO_FREQUENCY_8K)  ? 24 \
@@ -178,7 +178,7 @@ typedef struct
       : (__FREQUENCY__ == AUDIO_FREQUENCY_22K) ? 4 \
       : (__FREQUENCY__ == AUDIO_FREQUENCY_32K) ? 24 \
       : (__FREQUENCY__ == AUDIO_FREQUENCY_44K) ? 4  \
-      : (__FREQUENCY__ == AUDIO_FREQUENCY_48K) ? 25 : 25  \
+      : (__FREQUENCY__ == AUDIO_FREQUENCY_48K) ? 16 : 25  \
 
 #define DFSDM_FILTER_ORDER(__FREQUENCY__) \
         (__FREQUENCY__ == AUDIO_FREQUENCY_8K)  ? DFSDM_FILTER_SINC3_ORDER \
@@ -196,7 +196,7 @@ typedef struct
       : (__FREQUENCY__ == AUDIO_FREQUENCY_22K) ? 4 \
       : (__FREQUENCY__ == AUDIO_FREQUENCY_32K) ? 7 \
       : (__FREQUENCY__ == AUDIO_FREQUENCY_44K) ? 0  \
-      : (__FREQUENCY__ == AUDIO_FREQUENCY_48K) ? 0 : 4  \
+      : (__FREQUENCY__ == AUDIO_FREQUENCY_48K) ? 2 : 4  \
 
 /* Saturate the record PCM sample */
 #define SaturaLH(N, L, H) (((N)<(L))?(L):(((N)>(H))?(H):(N)))
@@ -910,7 +910,7 @@ static void SAIx_Out_Init(uint32_t AudioFreq)
   haudio_out_sai.Init.Protocol = SAI_FREE_PROTOCOL;
   haudio_out_sai.Init.DataSize = SAI_DATASIZE_16;
   haudio_out_sai.Init.FirstBit = SAI_FIRSTBIT_MSB;
-  haudio_out_sai.Init.ClockStrobing = SAI_CLOCKSTROBING_RISINGEDGE;
+  haudio_out_sai.Init.ClockStrobing = SAI_CLOCKSTROBING_FALLINGEDGE;
   haudio_out_sai.Init.Synchro = SAI_ASYNCHRONOUS;
   haudio_out_sai.Init.OutputDrive = SAI_OUTPUTDRIVE_ENABLED;
   haudio_out_sai.Init.FIFOThreshold = SAI_FIFOTHRESHOLD_1QF;
@@ -925,8 +925,8 @@ static void SAIx_Out_Init(uint32_t AudioFreq)
   FS Definition: Start frame + Channel Side identification
   FS Polarity: FS active Low
   FS Offset: FS asserted one bit before the first bit of slot 0 */ 
-  haudio_out_sai.FrameInit.FrameLength = 128; 
-  haudio_out_sai.FrameInit.ActiveFrameLength = 64;
+  haudio_out_sai.FrameInit.FrameLength = 64; 
+  haudio_out_sai.FrameInit.ActiveFrameLength = 32;
   haudio_out_sai.FrameInit.FSDefinition = SAI_FS_CHANNEL_IDENTIFICATION;
   haudio_out_sai.FrameInit.FSPolarity = SAI_FS_ACTIVE_LOW;
   haudio_out_sai.FrameInit.FSOffset = SAI_FS_BEFOREFIRSTBIT;

@@ -60,6 +60,7 @@
 /* USER CODE BEGIN EV */
 extern DFSDM_Filter_HandleTypeDef hAudioInTopLeftFilter;
 extern DFSDM_Filter_HandleTypeDef hAudioInTopRightFilter;
+extern SAI_HandleTypeDef          haudio_in_sai;
 extern SAI_HandleTypeDef          haudio_out_sai;
 /* USER CODE END EV */
 
@@ -215,6 +216,11 @@ void DMA2_Stream5_IRQHandler(void)
 void DMA2_Stream1_IRQHandler(void)
 {
   HAL_DMA_IRQHandler(haudio_out_sai.hdmatx);
+}
+
+void DMA2_Stream4_IRQHandler(void)
+{
+  HAL_DMA_IRQHandler(haudio_in_sai.hdmarx);
 }
 
 void DMA1_Stream5_IRQHandler(void)
