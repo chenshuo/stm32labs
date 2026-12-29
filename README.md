@@ -18,6 +18,7 @@ STM32 hardware labs for Digital Signal Processing (DSP) and related embedded exp
 | [`dsp/ch04-reverb-disco`](dsp/ch04-reverb-disco/) | STM32F769I-DISCO | Ready | Chapter 4: Real-time 22.05 kHz stereo Schroeder & damped IIR feedback reverb fitting entirely in internal SRAM (~45 KB) for direct comparison against Chapter 2's FIR convolution reverb. |
 | [`dsp/ch04-iir-notch-disco`](dsp/ch04-iir-notch-disco/) | STM32F769I-DISCO | Ready | Chapter 4: Low-latency 22.05 kHz real-time automatic howling suppressor (6 cascaded 5-coeff DF2T IIR notch slots + 512-pt FFT narrowband detector), dark/white-print LCD UI, and host WAV/PNG simulator. |
 | [`dsp/ch05-dtmf-disco`](dsp/ch05-dtmf-disco/) | STM32F769I-DISCO | Ready | Chapter 5: Real-time 8 kHz DTMF decoder implementing 7+7-channel streaming Goertzel (`N = 205`, 50% overlap) with dark/white-print 800×480 LCD UI and host WAV/PNG simulator. |
+| [`dsp/ch06-fft-nucleo`](dsp/ch06-fft-nucleo/) | NUCLEO-F767ZI | Ready | Chapter 6: Cortex-M7 DWT benchmarks (`O(N^2)` DFT vs. Radix-2 vs. CMSIS CFFT/RFFT f32/q15, dual-real packing, and Direct FIR vs. OLA FFT crossover) plus 7 dual-DAC oscilloscope demos (Fourier partial sums, Parseval Zero- vs. Schroeder-phase multisine, DFT circular shift, and circular vs. linear convolution). |
 | [`dsp/ch07-spectrum-disco`](dsp/ch07-spectrum-disco/) | STM32F769I-DISCO | Ready | Chapter 7: Real-time 48 kHz windowed FFT spectrum analyzer (`N = 512..4096`, Rect/Hann/Hamming), parabolic peak interpolation tuner, THD estimator, dual dark/white-print LCD themes, and host WAV-to-PNG screenshot renderer. |
 | [`dsp/ch08-spectrogram-disco`](dsp/ch08-spectrogram-disco/) | STM32F769I-DISCO | Ready | Chapter 8: Real-time 22.05 kHz color STFT spectrogram waterfall (DMA2D scrolling, `N = 256..2048`, Linear/Log, dark/white-print themes), 512-pt WOLA spectral-subtraction denoiser, and host WAV-to-PNG renderer. |
 | [`dsp/ch09-sampling-disco`](dsp/ch09-sampling-disco/) | STM32F769I-DISCO | Ready | Chapter 9: Single-board `PA4 (DAC1 @ 180 kHz) → PA6 (ADC1 @ 8 kHz)` physical aliasing lab with folding diagram + 48 kHz real-time `(-1)^m` spectral inversion, 4–6 bit quantization, TPDF dither & 1st-order noise shaping, dark/white-print LCD UI, and host WAV/PNG simulator. |
@@ -52,6 +53,6 @@ cmake --build --preset Release
   ```bash
   python3 dsp/common/dump_fb.py screenshot.png
   ```
-- **Offline host rendering (all 8 DISCO LCD labs: Ch1 Bode, Ch4 EQ & Howling, Ch5 DTMF, Ch6 FFT, Ch7 Spectrogram, Ch8 Sampling, Ch9 Pitch)**: compile and run the exact same C DSP & UI code natively on Linux/macOS to generate dark or white-background print-ready PNGs (see each lab's `tools/render_*.py`).
+- **Offline host rendering (all 8 DISCO LCD labs: Ch1 Bode, Ch4 EQ & Howling, Ch5 DTMF, Ch7 Spectrum, Ch8 Spectrogram, Ch9 Sampling, Ch10 Pitch)**: compile and run the exact same C DSP & UI code natively on Linux/macOS to generate dark or white-background print-ready PNGs (see each lab's `tools/render_*.py`).
 
 See each lab's `README.md` for wiring, flashing, and testing instructions.
