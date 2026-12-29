@@ -251,11 +251,11 @@ void fft_analyzer_compute(fft_analyzer_t *an)
 }
 
 #ifndef HOST_SIM
-uint32_t fft_analyzer_bench_rfft(uint32_t fft_size)
+uint32_t fft_analyzer_bench_rfft(fft_analyzer_t *an, uint32_t fft_size)
 {
-    static float bench_in[FFT_MAX_SIZE];
-    static float bench_out[FFT_MAX_SIZE];
     arm_rfft_fast_instance_f32 inst;
+    float *bench_in = an->fft_in;
+    float *bench_out = an->fft_out;
 
     if (fft_size > FFT_MAX_SIZE) fft_size = FFT_MAX_SIZE;
     for (uint32_t i = 0; i < fft_size; i++) {

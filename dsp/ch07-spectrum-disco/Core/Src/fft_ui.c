@@ -143,13 +143,20 @@ static uint16_t freq_to_x(float f, uint8_t log_scale)
     return (uint16_t)(PLOT_X0 + (uint16_t)(t * (float)(PLOT_W - 1U)));
 }
 
-static float x_to_freq(uint16_t dx, uint8_t log_scale)
+static void ui_fill_rect(uint32_t *fb, uint16_t x, uint16_t y,
+                         uint16_t w, uint16_t h, uint32_t col)
 {
-    float t = (float)dx / (float)(PLOT_W - 1U);
-    if (log_scale) {
-        return PLOT_LOG_FMIN * powf(PLOT_LOG_FMAX / PLOT_LOG_FMIN, t);
+    if (x >= FB_UI_W || y >= FB_UI_H || w == 0U || h == 0U) return;
+    if ((uint32_t)x + w > FB_UI_W) w = (uint16_t)(FB_UI_W - x);
+    if ((uint32_t)y + h > FB_UI_H) h = (uint16_t)(FB_UI_H - y);
+#ifndef HOST_SIM
+    if ((uint32_t)w * (uint32_t)h >= 256U) {
+        BSP_LCD_SetTextColor(col);
+        BSP_LCD_FillRect(x, y, w, h);
+        return;
     }
-    return t * PLOT_LIN_FMAX;
+#endif
+    fb_fill_rect(fb, x, y, w, h, col);
 }
 
 static void draw_topbar(const fft_analyzer_t *an, const fft_ui_state_t *st)
@@ -158,19 +165,19 @@ static void draw_topbar(const fft_analyzer_t *an, const fft_ui_state_t *st)
     uint32_t *fb = g_ui.fb;
     char buf[40];
 
-    fb_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
+    ui_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
     fb_hline(fb, 0, 44, FB_UI_W, p->border);
 
     fb_draw_text(fb, 14, 12, "Ch7: Real-Time FFT Analyzer", &Font20, p->text, p->topbar);
 
     /* Input badge */
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
-    fb_fill_rect(fb, 430, 8, 108, 28, in_col);
+    ui_fill_rect(fb, 430, 8, 108, 28, in_col);
     fb_draw_text(fb, 440, 14, st->active_linein ? "IN: LINE" : "IN: MIC ", &Font16, p->pill_text, in_col);
 
     /* Freeze badge */
     uint32_t fr_col = st->frozen ? p->pill_off : p->pill_on;
-    fb_fill_rect(fb, 548, 8, 92, 28, fr_col);
+    ui_fill_rect(fb, 548, 8, 92, 28, fr_col);
     fb_draw_text(fb, 561, 14, st->frozen ? "FROZEN" : " LIVE ", &Font16, p->pill_text, fr_col);
 
     /* Resolution readout */
@@ -185,7 +192,7 @@ static void draw_readout_strip(const fft_analyzer_t *an, const fft_ui_state_t *s
     uint32_t *fb = g_ui.fb;
     char buf[48];
 
-    fb_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
+    ui_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
     fb_draw_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->border);
 
     if (an->res.has_tone) {
@@ -222,7 +229,7 @@ static void draw_x_axis_labels(const fft_ui_state_t *st)
     const fft_pal_t *p = get_pal(st->theme);
     uint32_t *fb = g_ui.fb;
 
-    fb_fill_rect(fb, PLOT_X0 - 10U, PLOT_Y1 + 2U, FB_UI_W - (PLOT_X0 - 10U), 22U, p->bg);
+    ui_fill_rect(fb, PLOT_X0 - 10U, PLOT_Y1 + 2U, FB_UI_W - (PLOT_X0 - 10U), 22U, p->bg);
 
     if (st->log_scale) {
         fb_draw_text(fb, PLOT_X0 - 6U, PLOT_Y1 + 6U, "20", &Font12, p->muted, p->bg);
@@ -265,7 +272,7 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
     const float bin_hz = an->fs / (float)an->fft_size;
 
     /* Clear plot area */
-    fb_fill_rect(fb, PLOT_X0 + 1U, PLOT_Y0 + 1U, PLOT_W - 2U, PLOT_H - 2U, p->card);
+    ui_fill_rect(fb, PLOT_X0 + 1U, PLOT_Y0 + 1U, PLOT_W - 2U, PLOT_H - 2U, p->card);
 
     /* Horizontal dB gridlines every 20 dB */
     for (int32_t db = -20; db >= -80; db -= 20) {
@@ -292,10 +299,19 @@ static void draw_spectrum(const fft_analyzer_t *an, const fft_ui_state_t *st)
     uint16_t prev_y = PLOT_Y1 - 1U;
     uint16_t prev_py = PLOT_Y1 - 1U;
     const uint8_t show_pk = (st->peak_mode != FFT_PEAK_OFF);
+    float f_cur = st->log_scale ? PLOT_LOG_FMIN : 0.0f;
+    const float f_step_mul = st->log_scale
+                                 ? powf(PLOT_LOG_FMAX / PLOT_LOG_FMIN,
+                                        2.0f / (float)(PLOT_W - 1U))
+                                 : 1.0f;
+    const float f_step_add = st->log_scale
+                                 ? 0.0f
+                                 : (PLOT_LIN_FMAX * (2.0f / (float)(PLOT_W - 1U)));
 
     for (uint16_t dx = 0; dx < PLOT_W - 2U; dx += 2U) {
-        float f0 = x_to_freq(dx, st->log_scale);
-        float f1 = x_to_freq((uint16_t)(dx + 2U), st->log_scale);
+        float f0 = f_cur;
+        float f1 = st->log_scale ? (f_cur * f_step_mul) : (f_cur + f_step_add);
+        f_cur = f1;
         int32_t k0 = (int32_t)floorf(f0 / bin_hz);
         int32_t k1 = (int32_t)ceilf(f1 / bin_hz);
         if (k0 < 1) k0 = 1;
@@ -375,7 +391,7 @@ static void draw_buttons(const fft_analyzer_t *an, const fft_ui_state_t *st)
         if (i == 3U && st->peak_mode != FFT_PEAK_OFF) { bg = p->btn_act; fg = p->pill_text; }
         if (i == 4U && st->frozen) { bg = p->pill_off; fg = p->pill_text; }
 
-        fb_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        ui_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
         fb_draw_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
 
         uint16_t len = (uint16_t)strlen(labels[i]);
@@ -409,7 +425,7 @@ void fft_ui_redraw_all(const fft_analyzer_t *an, const fft_ui_state_t *st)
     if (!g_ui.ready) return;
 
     const fft_pal_t *p = get_pal(st->theme);
-    fb_clear(g_ui.fb, p->bg);
+    ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, FB_UI_H, p->bg);
 
     draw_topbar(an, st);
     draw_readout_strip(an, st);

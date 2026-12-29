@@ -77,7 +77,7 @@ void     fft_analyzer_clear_peak_hold(fft_analyzer_t *an);
 void     fft_analyzer_push_block(fft_analyzer_t *an, const float *samples, uint32_t len);
 void     fft_analyzer_compute(fft_analyzer_t *an);
 #ifndef HOST_SIM
-uint32_t fft_analyzer_bench_rfft(uint32_t fft_size);
+uint32_t fft_analyzer_bench_rfft(fft_analyzer_t *an, uint32_t fft_size);
 #endif
 
 #endif /* FFT_ANALYZER_H */

@@ -345,10 +345,10 @@ static void print_status(void)
 
 static void run_rfft_benchmark(void)
 {
-    printf("\n=== Chapter 7 CMSIS-DSP arm_rfft_fast_f32 Benchmark (@ 216 MHz) ===\n");
+    printf("\n=== Chapter 7 CMSIS-DSP arm_rfft_fast_f32 Benchmark (@ 216 MHz, -O2, DTCM) ===\n");
     for (uint32_t i = 0; i < FFT_SIZE_COUNT; i++) {
         uint32_t n = k_fft_sizes[i];
-        uint32_t cyc = fft_analyzer_bench_rfft(n);
+        uint32_t cyc = fft_analyzer_bench_rfft(&g_fft, n);
         float us = (float)cyc / 216.0f;
         float df = (float)AUDIO_FS / (float)n;
         printf("  N=%4lu (df=%5.1f Hz) : %6lu cyc (%6.1f us)\n",
@@ -512,10 +512,13 @@ void app_fft_loop(void)
     static uint8_t  prev_btn = 0;
     static uint32_t last_btn_tick = 0;
     static uint32_t last_ui_tick = 0;
+    static uint8_t  ui_draw_pending = 0U;
+    uint8_t audio_serviced = 0U;
 
     buf_state_t state = g_tx_state;
     if (state != BUF_NONE) {
         g_tx_state = BUF_NONE;
+        audio_serviced = 1U;
 
         uint16_t *out_stereo = (state == BUF_HALF)
                                    ? &g_play_buf[0]
@@ -571,26 +574,32 @@ void app_fft_loop(void)
     }
     prev_btn = btn;
 
-    /* Refresh FFT + LCD UI at ~15-20 Hz so audio DMA never overruns */
-    if (g_tx_state == BUF_NONE && (now - last_ui_tick >= 55U)) {
-        last_ui_tick = now;
-        fft_ui_evt_t evt = fft_ui_poll_touch(now);
-        if (evt != FFT_UI_EVT_NONE) {
-            handle_ui_event(evt);
+    /* Split FFT compute and LCD redraw across separate post-audio-block windows
+     * so each step starts with a full 10.67 ms budget and never overruns DMA. */
+    if (audio_serviced && g_tx_state == BUF_NONE) {
+        if (ui_draw_pending) {
+            ui_draw_pending = 0U;
+            fft_ui_state_t st = {
+                .active_linein = g_active_linein,
+                .monitor_on = g_monitor_on,
+                .log_scale = g_log_scale,
+                .peak_mode = g_fft.peak_mode,
+                .frozen = g_frozen,
+                .theme = g_theme
+            };
+            fft_ui_update(&g_fft, &st);
+        } else if (now - last_ui_tick >= 55U) {
+            last_ui_tick = now;
+            fft_ui_evt_t evt = fft_ui_poll_touch(now);
+            if (evt != FFT_UI_EVT_NONE) {
+                handle_ui_event(evt);
+            }
+            if (g_frame_ready && !g_frozen) {
+                g_frame_ready = 0;
+                fft_analyzer_compute(&g_fft);
+            }
+            ui_draw_pending = 1U;
         }
-        if (g_frame_ready && !g_frozen) {
-            g_frame_ready = 0;
-            fft_analyzer_compute(&g_fft);
-        }
-        fft_ui_state_t st = {
-            .active_linein = g_active_linein,
-            .monitor_on = g_monitor_on,
-            .log_scale = g_log_scale,
-            .peak_mode = g_fft.peak_mode,
-            .frozen = g_frozen,
-            .theme = g_theme
-        };
-        fft_ui_update(&g_fft, &st);
     }
 
     if (g_input_changed) {
