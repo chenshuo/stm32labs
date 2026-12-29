@@ -76,7 +76,7 @@ void spec_engine_init(spec_engine_t *eng, float sample_rate_hz)
 #ifndef HOST_SIM
     arm_rfft_fast_init_f32(&eng->rfft_dn, SPEC_DENOISE_FFT);
 #endif
-    spec_engine_set_size(eng, SPEC_N_512);
+    spec_engine_set_size(eng, SPEC_N_1024);
 }
 
 /* ---------- 8B: 512-pt WOLA Spectral Subtraction Denoiser ---------- */

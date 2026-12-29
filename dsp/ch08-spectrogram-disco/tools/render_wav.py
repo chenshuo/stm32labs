@@ -9,7 +9,7 @@ and ST sFONT bitmaps used on the STM32 board, supporting both:
   --theme dark    Dark-slate + Inferno palette (default LCD look)
 
 Examples:
-  python3 render_wav.py poem.wav ch08_light.png --theme light --fft 512
+  python3 render_wav.py poem.wav ch08_light.png --theme light --fft 1024
   python3 render_wav.py poem.flac ch08_log.png --theme light --scale log --fft 1024
   python3 render_wav.py noisy.wav ch08_dn.png --theme light --noise-sec 0.5 --denoise --out-wav clean.wav
 """
@@ -46,8 +46,8 @@ def main() -> int:
     ap.add_argument("output_png", type=Path, help="Output 800x480 PNG screenshot path")
     ap.add_argument("--theme", choices=["light", "dark"], default="light",
                     help="UI theme: light (white print-ready) or dark (default: light)")
-    ap.add_argument("--fft", type=int, choices=[256, 512, 1024, 2048], default=512,
-                    help="STFT window size N (default: 512)")
+    ap.add_argument("--fft", type=int, choices=[256, 512, 1024, 2048], default=1024,
+                    help="STFT window size N (default: 1024)")
     ap.add_argument("--scale", choices=["lin", "log"], default="lin",
                     help="Frequency axis scale (default: lin)")
     ap.add_argument("--input", dest="input_badge", choices=["line", "mic"], default="line",

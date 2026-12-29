@@ -29,7 +29,7 @@ static spec_size_idx_t parse_fft_size(int n)
     case 512:  return SPEC_N_512;
     case 1024: return SPEC_N_1024;
     case 2048: return SPEC_N_2048;
-    default:   return SPEC_N_512;
+    default:   return SPEC_N_1024;
     }
 }
 
@@ -38,7 +38,7 @@ static void usage(const char *prog)
     fprintf(stderr,
             "Usage: %s --in <f32_mono> --out <fb_argb8888.bin> [options]\n"
             "  --theme dark|light     Color theme (default: dark)\n"
-            "  --fft 256|512|1024|2048 STFT window size (default: 512)\n"
+            "  --fft 256|512|1024|2048 STFT window size (default: 1024)\n"
             "  --scale lin|log        Frequency axis scale (default: lin)\n"
             "  --input line|mic       Input badge label (default: line)\n"
             "  --denoise              Enable 8B spectral subtraction denoiser\n"
@@ -55,7 +55,7 @@ int main(int argc, char **argv)
     const char *out_path = NULL;
     const char *out_f32_path = NULL;
     spec_theme_t theme = SPEC_THEME_DARK;
-    spec_size_idx_t size_idx = SPEC_N_512;
+    spec_size_idx_t size_idx = SPEC_N_1024;
     uint8_t log_scale = 0;
     uint8_t active_linein = 1;
     uint8_t denoise_en = 0;
@@ -164,9 +164,7 @@ int main(int argc, char **argv)
         }
 
         hop_cnt++;
-        if ((hop_cnt & 1U) == 0U) {
-            spec_ui_push_column(&g_eng, &st);
-        }
+        spec_ui_push_column(&g_eng, &st);
     }
 
     st.denoise_en = g_eng.denoise_en;

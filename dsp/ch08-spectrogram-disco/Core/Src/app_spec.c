@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 22.05 kHz (0..11.025 kHz), 256-sample hop (11.61 ms); waterfall pushes 1 col / 2 hops (~43 fps, 8.0 s span) */
+/* 22.05 kHz (0..11.025 kHz), 256-sample hop (11.61 ms); 1 px/hop batched 4 cols per DMA2D scroll (~21.5 fps, 8.0 s span) */
 #define AUDIO_FS                BSP_AUDIO_FREQUENCY_22K
 #define AUDIO_CHANNELS          2U
 #define BLOCK_SIZE              SPEC_HOP_SIZE
@@ -281,7 +281,7 @@ static void process_audio_block(const uint16_t *mic_stereo,
 
     spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf);
     g_hop_count++;
-    if ((g_hop_count & 1U) == 0U && !g_frozen) {
+    if (!g_frozen) {
         g_col_pending = 1U;
     }
 
@@ -319,7 +319,7 @@ static void print_status(void)
     /* 256 samples @ 22050 Hz @ 216 MHz = 2,507,755.1 cycles/hop */
     float cpu_pct = 100.0f * (float)hop_cyc / 2507755.1f;
     float dma_ms  = (float)spec_ui_last_dma2d_cycles() / 216000.0f;
-    printf("[SPEC] N=%lu %s %s dn=%s in=%s stft=%lu mag=%lu dn_cyc=%lu hop=%lu (%.1f%%) dma2d=%.2fms col_cpu=%lu ovr=%lu\n",
+    printf("[SPEC] N=%lu %s %s dn=%s in=%s stft=%lu mag=%lu dn_cyc=%lu hop=%lu (%.1f%%) dma2d=%.2fms/4col col=%lu drop=%lu ovr=%lu\n",
            (unsigned long)g_eng.fft_size,
            g_log_scale ? "LOG" : "LIN",
            (g_theme == SPEC_THEME_LIGHT) ? "LIGHT" : "DARK",
@@ -331,7 +331,8 @@ static void print_status(void)
            (unsigned long)hop_cyc,
            (double)cpu_pct,
            (double)dma_ms,
-           (unsigned long)spec_ui_last_col_cpu_cycles(),
+           (unsigned long)spec_ui_col_produced(),
+           (unsigned long)spec_ui_col_dropped(),
            (unsigned long)g_overruns);
 }
 
@@ -404,7 +405,7 @@ static void run_spec_benchmark(void)
 
     uint32_t dma_cyc = 0U, lin_cyc = 0U, log_cyc = 0U;
     spec_ui_bench_scroll(&g_eng, &dma_cyc, &lin_cyc, &log_cyc);
-    printf("  DMA2D 2-pass scroll (686x340, async hw) : %7lu cyc (%5.2f ms)\n",
+    printf("  DMA2D 2-pass batch scroll (684x340, 4 cols = 46.4ms) : %7lu cyc (%5.2f ms)\n",
            (unsigned long)dma_cyc, (double)((float)dma_cyc / 216000.0f));
     printf("  Column CPU render (N=1024, 340 px)      : LIN=%5lu cyc (%5.1f us), LOG=%5lu cyc (%5.1f us)\n",
            (unsigned long)lin_cyc, (double)((float)lin_cyc / 216.0f),
@@ -480,10 +481,12 @@ void app_spec_init(void)
     }
 
     run_spec_benchmark();
-    /* Reset engine & waterfall to clean initial state (N=512, dn=OFF) after benchmark */
+    /* Reset engine & waterfall to clean initial state (N=1024, dn=OFF) after benchmark */
     spec_engine_init(&g_eng, (float)AUDIO_FS);
     st = build_ui_state();
+    spec_ui_redraw_chrome(&st, (float)AUDIO_FS);
     spec_ui_clear_waterfall(&st);
+    spec_ui_reset_stats();
 
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
@@ -590,15 +593,20 @@ void app_spec_loop(void)
         }
     }
 
-    /* Advance non-blocking DMA2D waterfall scroll state machine */
-    spec_ui_service_dma();
-
-    /* Push waterfall column when ready, DMA2D is idle, and no new audio block is waiting */
-    if (g_col_pending && g_tx_state == BUF_NONE && !spec_ui_is_scrolling()) {
+    /* Enqueue new 1-px column into SRAM FIFO immediately (~0.23 ms, never blocked by DMA2D) */
+    if (g_col_pending && g_tx_state == BUF_NONE) {
         g_col_pending = 0;
         spec_ui_state_t st = build_ui_state();
-        spec_ui_update_chrome(&st, (float)AUDIO_FS);
         spec_ui_push_column(&g_eng, &st);
+    }
+
+    /* Advance non-blocking DMA2D batch scroll state machine (drains 4 cols per 46.4 ms) */
+    spec_ui_service_dma();
+
+    /* Refresh top bar / axes / buttons only when DMA2D is idle */
+    if (g_tx_state == BUF_NONE && !spec_ui_is_scrolling()) {
+        spec_ui_state_t st = build_ui_state();
+        spec_ui_update_chrome(&st, (float)AUDIO_FS);
     }
 
     uint32_t now = HAL_GetTick();

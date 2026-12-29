@@ -5,9 +5,9 @@ Real-time Short-Time Fourier Transform (STFT) hardware lab on **STM32F769I-DISCO
 ## Features
 
 - **8A - Real-Time Color Spectrogram Waterfall**:
-  - Sample rate `fs = 22,050 Hz` (`11.025 kHz` Nyquist), sliding `2048`-sample ring buffer, Hann window, selectable STFT window size **`N = 256 / 512 / 1024 / 2048`** (`11.6 ms` to `92.9 ms`, `df = 86.1 Hz` down to `10.8 Hz`) to observe the **time-frequency resolution trade-off** live.
+  - Sample rate `fs = 22,050 Hz` (`11.025 kHz` Nyquist), sliding `2048`-sample ring buffer, Hann window, selectable STFT window size **`N = 256 / 512 / 1024 / 2048`** (default **`N = 1024`**, `46.4 ms`, `df = 21.5 Hz`, `75%` overlap at `hop = 256`) to observe the **time-frequency resolution trade-off** live.
   - **Linear** (`0-11 kHz`) and **Logarithmic** (`60 Hz-11 kHz`) frequency axes.
-  - Hardware-accelerated non-blocking horizontal waterfall scrolling via **DMA2D** Mem2Mem (using an off-screen SDRAM scratch region at `0xC0200000` for overlap-safe blits), covering `~8.0 s` across 688 px (`2 px/column`).
+  - Hardware-accelerated non-blocking horizontal waterfall scrolling via **DMA2D** Mem2Mem (using an off-screen SDRAM scratch region at `0xC0200000` for overlap-safe blits): renders **`1 px` per every 256-sample hop** (`11.61 ms/col`, `688 px = 8.0 s`) into an **8-column SRAM FIFO** (`10.6 KB`, ~93 ms buffer), and triggers one 2-pass DMA2D scroll per **4 columns** (`4 px` / `46.4 ms` = `21.5 fps` vs `~25.9 ms` DMA2D, leaving ~44% DMA2D headroom and zero dropped columns).
   - Dual color themes: **DARK** (dark slate + Inferno LUT) and **LIGHT** (pure white print-ready background + White -> Ice-Blue -> Cobalt -> Violet -> Ink-Black LUT).
 - **8B - Real-Time STFT Spectral-Subtraction Denoiser**:
   - 512-point, 50%-overlap (`hop = 256`, `11.6 ms`), sqrt-Hann WOLA (`STFT -> spectral subtraction -> ISTFT -> overlap-add`) running alongside the waterfall.
@@ -23,7 +23,7 @@ Real-time Short-Time Fourier Transform (STFT) hardware lab on **STM32F769I-DISCO
 
 | Button | Action |
 |---|---|
-| `N:512` | Cycle STFT window size `256 -> 512 -> 1024 -> 2048` |
+| `N:1024` | Cycle STFT window size `256 -> 512 -> 1024 -> 2048` (default `1024`) |
 | `LIN 11k` / `LOG 11k` | Toggle Linear / Logarithmic frequency axis |
 | `DN:OFF` / `DN:ON` | Toggle 8B spectral-subtraction denoiser (auto-learns noise if not yet calibrated) |
 | `NOISE` | Capture ~0.23 s (20 frames) of background noise profile |
@@ -49,25 +49,25 @@ Measured on **STM32F769NIH6 @ 216 MHz** (`I-Cache ON`, `D-Cache OFF`, `arm-none-
 
 | FFT Size (`N`) | df (Hz) | Denoiser | WOLA `dn` (cyc) | Win + FFT (cyc) | dB `mag` (cyc) | Hop Total (cyc) | CPU % |
 | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
-| 256 | 86.1 | OFF | - | 18,394 | 40,023 | 62,753 | 2.5% |
-| 512 | 43.1 | OFF | - | 38,891 | 79,749 | 123,236 | 4.9% |
-| 1024 | 21.5 | OFF | - | 72,704 | 123,739 | 201,583 | 8.0% |
-| 2048 | 10.8 | OFF | - | 169,587 | 140,090 | 315,917 | 12.6% |
-| 512 | 43.1 | ON | 100,315 | 38,751 | 80,346 | 221,311 | 8.8% |
-| 1024 | 21.5 | ON | 100,327 | 72,668 | 138,097 | 313,535 | 12.5% |
-| 2048 | 10.8 | ON | 100,298 | 169,538 | 317,703 | 591,122 | 23.6% |
+| 256 | 86.1 | OFF | - | 18,129 | 41,452 | 63,905 | 2.5% |
+| 512 | 43.1 | OFF | - | 38,498 | 82,424 | 125,518 | 5.0% |
+| 1024 | 21.5 | OFF | - | 72,258 | 127,763 | 205,161 | 8.2% |
+| 2048 | 10.8 | OFF | - | 167,760 | 144,114 | 318,102 | 12.7% |
+| 512 | 43.1 | ON | 99,548 | 38,413 | 82,360 | 222,223 | 8.9% |
+| 1024 | 21.5 | ON | 99,560 | 72,222 | 142,436 | 316,664 | 12.6% |
+| 2048 | 10.8 | ON | 99,553 | 167,759 | 328,399 | 599,277 | 23.9% |
 
 | Display / DMA2D Operation | Measured Time |
 | --- | --- |
-| DMA2D 2-pass scroll (`686x340` ARGB8888, async hardware) | `5,597,846 cyc` (`25.92 ms`) |
-| Column CPU render (`N = 1024`, `340 px`, Linear) | `50,350 cyc` (`233.1 us`) |
-| Column CPU render (`N = 1024`, `340 px`, Log) | `50,862 cyc` (`235.5 us`) |
+| DMA2D 2-pass batch scroll (`684x340` ARGB8888, 4 cols = `46.4 ms` budget) | `5,602,171 cyc` (`25.94 ms`) |
+| Column CPU render (`N = 1024`, `340 px`, Linear) | `51,690 cyc` (`239.3 us`) |
+| Column CPU render (`N = 1024`, `340 px`, Log) | `52,209 cyc` (`241.7 us`) |
 
 Key observations:
 
-- **Zero audio overruns with non-blocking DMA2D**: Each 2-pass `686x340` ARGB8888 scroll (~3.73 MB SDRAM traffic) takes `25.92 ms` on DMA2D hardware; polling it synchronously previously caused `ovr` to climb past `4,458`. Running the 2-pass scroll as a non-blocking state machine keeps `ovr=0` across all live modes.
-- **Constant 8B denoiser cost**: The 512-pt 50%-overlap sqrt-Hann WOLA spectral-subtraction denoiser takes a steady `~100,315 cycles/hop` (`0.46 ms`, `4.0%` CPU). Even the heaviest configuration (`N = 2048` + `dn=ON`) uses only `23.6%` CPU (`12.5%` at `N = 1024` + `dn=ON`).
-- **`log10f()` dominates at large `N`**: Converting power bins to dBFS (~310 cycles/bin without D-Cache) reaches `317,703 cycles` at `N = 2048 dn=ON`. In the boot benchmark, `N = 1024/2048 dn=OFF` show lower `mag` because the 256-sample repeating prime leaves some bins below `-100 dB` (skipping `log10f()`). Under live mic input, enabling `dn=ON` drops noise-floor bins below `-100 dB`, cutting `mag` from `140,094` to `27,559` cycles at `N = 1024`.
+- **Zero audio overruns and zero dropped spectrogram columns with batched non-blocking DMA2D**: Each 2-pass ARGB8888 scroll (~3.72 MB SDRAM traffic) takes `25.94 ms` on DMA2D hardware. Running it synchronously previously caused audio `ovr` to climb past `4,458`; scrolling every 2 hops (`23.22 ms`) still outpaced DMA2D (`~25.9 ms`) and dropped ~11% of columns. Pushing every hop (`1 px/hop`) into an 8-column SRAM FIFO and batching 4 columns per DMA2D scroll (`684x340`, `46.44 ms` budget = `21.5 fps`) leaves ~44% DMA2D headroom and keeps `drop=0` and `ovr=0` across >9,000 continuous live columns (`col=9027 drop=0 ovr=0`).
+- **Constant 8B denoiser cost**: The 512-pt 50%-overlap sqrt-Hann WOLA spectral-subtraction denoiser takes a steady `~99,550 cycles/hop` (`0.46 ms`, `4.0%` CPU). Even the heaviest configuration (`N = 2048` + `dn=ON`) uses only `23.9%` CPU (`12.6%` at `N = 1024` + `dn=ON`).
+- **`log10f()` dominates at large `N`**: Converting power bins to dBFS (~320 cycles/bin without D-Cache) reaches `328,399 cycles` at `N = 2048 dn=ON`. In the boot benchmark, `N = 1024/2048 dn=OFF` show lower `mag` because the 256-sample repeating prime leaves some bins below `-100 dB` (skipping `log10f()`). Under live audio input, quiet bins skip `log10f()` too, so `N = 1024 dn=OFF` runs around `5.1%–9.3%` CPU (`mag = 50k–155k` cycles).
 
 <details>
 <summary>Raw serial output (<code>USART1 115200 8N1</code>)</summary>
@@ -78,15 +78,15 @@ fs=22050 Hz, hop=256 (11.61 ms), 8A DMA2D waterfall + 8B spectral subtraction
 
 === Chapter 8 STFT + Denoiser + DMA2D Benchmark (@ 216 MHz, -O2, DTCM) ===
 fs=22050 Hz, hop=256 (11.61 ms = 2507755 cyc/hop budget)
-  N= 256 (df=86.1 Hz) dn=OFF : stft= 18394 mag= 40023 hop= 62753 ( 2.5%)
-  N= 512 (df=43.1 Hz) dn=OFF : stft= 38891 mag= 79749 hop=123236 ( 4.9%)
-  N=1024 (df=21.5 Hz) dn=OFF : stft= 72704 mag=123739 hop=201583 ( 8.0%)
-  N=2048 (df=10.8 Hz) dn=OFF : stft=169587 mag=140090 hop=315917 (12.6%)
-  N= 512 (df=43.1 Hz) dn=ON  : dn=100315 stft= 38751 mag= 80346 hop=221311 ( 8.8%)
-  N=1024 (df=21.5 Hz) dn=ON  : dn=100327 stft= 72668 mag=138097 hop=313535 (12.5%)
-  N=2048 (df=10.8 Hz) dn=ON  : dn=100298 stft=169538 mag=317703 hop=591122 (23.6%)
-  DMA2D 2-pass scroll (686x340, async hw) : 5597846 cyc (25.92 ms)
-  Column CPU render (N=1024, 340 px)      : LIN=50350 cyc (233.1 us), LOG=50862 cyc (235.5 us)
+  N= 256 (df=86.1 Hz) dn=OFF : stft= 18129 mag= 41452 hop= 63905 ( 2.5%)
+  N= 512 (df=43.1 Hz) dn=OFF : stft= 38498 mag= 82424 hop=125518 ( 5.0%)
+  N=1024 (df=21.5 Hz) dn=OFF : stft= 72258 mag=127763 hop=205161 ( 8.2%)
+  N=2048 (df=10.8 Hz) dn=OFF : stft=167760 mag=144114 hop=318102 (12.7%)
+  N= 512 (df=43.1 Hz) dn=ON  : dn= 99548 stft= 38413 mag= 82360 hop=222223 ( 8.9%)
+  N=1024 (df=21.5 Hz) dn=ON  : dn= 99560 stft= 72222 mag=142436 hop=316664 (12.6%)
+  N=2048 (df=10.8 Hz) dn=ON  : dn= 99553 stft=167759 mag=328399 hop=599277 (23.9%)
+  DMA2D 2-pass batch scroll (684x340, 4 cols = 46.4ms) : 5602171 cyc (25.94 ms)
+  Column CPU render (N=1024, 340 px)      : LIN=51690 cyc (239.3 us), LOG=52209 cyc (241.7 us)
 ==========================================================================
 
 Controls (USART1 115200 8N1, touchscreen, or blue USER button):
@@ -101,14 +101,18 @@ Controls (USART1 115200 8N1, touchscreen, or blue USER button):
   +/- : headphone volume +/- 5 (current: 60)
   p/h : print status / show help
 
-[SPEC] N=512 LIN DARK dn=OFF in=MIC stft=39363 mag=75303 dn_cyc=0 hop=119340 (4.8%) dma2d=25.95ms col_cpu=45689 ovr=0
-[DENOISE] Learning background noise (0.23 s)...
-[SPEC] N=512 LIN DARK dn=ON in=MIC stft=39286 mag=72488 dn_cyc=0 hop=116393 (4.6%) dma2d=25.96ms col_cpu=45594 ovr=0
-[SPEC] N=512 LIN DARK dn=ON in=MIC stft=38653 mag=32991 dn_cyc=100844 hop=174445 (7.0%) dma2d=26.54ms col_cpu=43352 ovr=0
-[SPEC] N=1024 LIN DARK dn=ON in=MIC stft=38665 mag=19527 dn_cyc=100917 hop=161039 (6.4%) dma2d=26.54ms col_cpu=47008 ovr=0
-[SPEC] N=1024 LIN DARK dn=ON in=MIC stft=72149 mag=27559 dn_cyc=100936 hop=203126 (8.1%) dma2d=26.66ms col_cpu=45812 ovr=0
-[SPEC] N=1024 LIN DARK dn=OFF in=MIC stft=72223 mag=28313 dn_cyc=100911 hop=203929 (8.1%) dma2d=25.95ms col_cpu=45828 ovr=0
-[SPEC] N=1024 LIN DARK dn=OFF in=MIC stft=72720 mag=140094 dn_cyc=0 hop=218020 (8.7%) dma2d=25.95ms col_cpu=47424 ovr=0
+[INPUT] mode=PDM Mic
+[INPUT] mode=Line-In (3.5 mm)
+[INPUT] active=Line-In (Line-In (3.5 mm))
+[SPEC] N=1024 LIN DARK dn=OFF in=LINE stft=72251 mag=52787 dn_cyc=0 hop=130215 (5.2%) dma2d=25.90ms/4col col=871 drop=0 ovr=0
+[SPEC] N=1024 LIN LIGHT dn=OFF in=LINE stft=72286 mag=55729 dn_cyc=0 hop=133245 (5.3%) dma2d=26.49ms/4col col=1002 drop=0 ovr=0
+[SPEC] N=1024 LIN LIGHT dn=OFF in=LINE stft=72208 mag=50914 dn_cyc=0 hop=128338 (5.1%) dma2d=26.48ms/4col col=1337 drop=0 ovr=0
+[SPEC] N=1024 LIN LIGHT dn=OFF in=LINE stft=72264 mag=50605 dn_cyc=0 hop=128057 (5.1%) dma2d=26.49ms/4col col=3761 drop=0 ovr=0
+[SPEC] N=1024 LIN LIGHT dn=OFF in=LINE stft=72228 mag=115601 dn_cyc=0 hop=192990 (7.7%) dma2d=26.11ms/4col col=5216 drop=0 ovr=0
+[SPEC] N=1024 LOG LIGHT dn=OFF in=LINE stft=72255 mag=154834 dn_cyc=0 hop=232251 (9.3%) dma2d=25.90ms/4col col=6079 drop=0 ovr=0
+[SPEC] N=1024 LOG LIGHT dn=OFF in=LINE stft=72205 mag=89938 dn_cyc=0 hop=167319 (6.7%) dma2d=25.90ms/4col col=6837 drop=0 ovr=0
+[SPEC] N=1024 LOG LIGHT dn=OFF in=LINE stft=72236 mag=115793 dn_cyc=0 hop=193191 (7.7%) dma2d=26.49ms/4col col=8000 drop=0 ovr=0
+[SPEC] N=1024 LOG LIGHT dn=OFF in=LINE stft=72294 mag=118193 dn_cyc=0 hop=195649 (7.8%) dma2d=26.31ms/4col col=9027 drop=0 ovr=0
 ```
 
 </details>
@@ -122,14 +126,14 @@ Two tools in `tools/` generate lossless 800x480 PNG screenshots without photogra
 Compiles the **exact same** `Core/Src/spec_engine.c`, `Core/Src/spec_ui.c`, and `bsp/Fonts/font{12,16,20}.c` natively on Linux/macOS (`-DHOST_SIM`) into `/tmp/ch08_sim_host` and renders the identical 800x480 framebuffer to PNG:
 
 ```bash
-# White-background print-ready screenshot (N=512, Linear)
-python3 tools/render_wav.py input.wav out_light.png --theme light --fft 512
+# White-background print-ready screenshot (default N=1024, Linear)
+python3 tools/render_wav.py input.wav out_light.png --theme light --fft 1024
 
 # White-background Log-frequency screenshot (N=1024)
 python3 tools/render_wav.py input.flac out_log.png --theme light --fft 1024 --scale log
 
 # Dark-theme screenshot
-python3 tools/render_wav.py input.wav out_dark.png --theme dark --fft 512
+python3 tools/render_wav.py input.wav out_dark.png --theme dark --fft 1024
 
 # Simulate 8B denoiser (learn first 0.5 s as noise, then denoise) + export denoised WAV
 python3 tools/render_wav.py noisy.wav out_dn.png --theme light --noise-sec 0.5 --denoise --out-wav clean.wav

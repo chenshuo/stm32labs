@@ -47,6 +47,9 @@ void          spec_ui_service_dma(void);
 uint8_t       spec_ui_is_scrolling(void);
 uint32_t      spec_ui_last_dma2d_cycles(void);
 uint32_t      spec_ui_last_col_cpu_cycles(void);
+uint32_t      spec_ui_col_produced(void);
+uint32_t      spec_ui_col_dropped(void);
+void          spec_ui_reset_stats(void);
 void          spec_ui_bench_scroll(const spec_engine_t *eng,
                                    uint32_t *out_dma2d_cyc,
                                    uint32_t *out_col_lin_cyc,
