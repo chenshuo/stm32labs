@@ -32,6 +32,11 @@ uint8_t samp_ui_init(uint32_t *fb, const samp_engine_t *eng, const samp_ui_state
 void    samp_ui_redraw_all(const samp_engine_t *eng, const samp_ui_state_t *st);
 void    samp_ui_update(const samp_engine_t *eng, const samp_ui_state_t *st);
 
+/* Incremental non-blocking UI refresh (keeps each slice well below one 5.33 ms audio block) */
+void    samp_ui_begin_update(const samp_engine_t *eng, const samp_ui_state_t *st);
+uint8_t samp_ui_step(void);
+uint8_t samp_ui_is_busy(void);
+
 #ifndef HOST_SIM
 samp_ui_evt_t samp_ui_poll_touch(uint32_t now_ms);
 #endif

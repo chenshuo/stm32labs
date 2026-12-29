@@ -128,7 +128,7 @@ int main(int argc, char **argv)
                 fwrite(out_blk, sizeof(float), n, fout_audio);
             }
             blk_cnt++;
-            if (blk_cnt >= 4U && (blk_cnt & 1U) == 0U) {
+            if (n == SAMP_AUDIO_BLOCK && blk_cnt >= 4U && (blk_cnt & 1U) == 0U) {
                 samp_engine_analyze_audio(&g_eng);
             }
         }

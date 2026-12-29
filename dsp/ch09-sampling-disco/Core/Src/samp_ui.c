@@ -34,6 +34,9 @@
 #define SPEC8B_X1           (SPEC8B_X0 + SPEC8B_W)
 #define SPEC8B_Y1           (SPEC8B_Y0 + SPEC8B_H)
 
+#define PLOT_SLICES         4U
+#define PLOT_SLICE_H        (SPEC8B_H / PLOT_SLICES) /* 68 rows/slice */
+
 #define DB_TOP              0.0f
 #define DB_BOT              (-100.0f)
 
@@ -120,12 +123,50 @@ static const samp_pal_t k_pal_light = {
     .btn_act    = 0xFF0369A1U
 };
 
+typedef enum {
+    UI_STAGE_IDLE = 0,
+    UI_STAGE_BG_TOP,
+    UI_STAGE_BG_BOT,
+    UI_STAGE_TOPBAR,
+    UI_STAGE_STRIP,
+    UI_STAGE_CHROME,
+    UI_STAGE_BUTTONS,
+    UI_STAGE_PLOT_0,
+    UI_STAGE_PLOT_1,
+    UI_STAGE_PLOT_2,
+    UI_STAGE_PLOT_3,
+    UI_STAGE_FOLD
+} ui_stage_t;
+
+typedef struct {
+    float dac_freq_hz;
+    float alias_theory_hz;
+    float alias_meas_hz;
+    float alias_peak_db;
+} ui_eng_snap_t;
+
 static struct {
     uint32_t        *fb;
     uint8_t          ready;
     uint8_t          ts_ok;
     uint32_t         last_touch_ms;
     samp_ui_state_t  prev;
+
+    /* Incremental render job state + SRAM row-major work buffers */
+    ui_stage_t       stage;
+    samp_ui_state_t  cur;
+    ui_eng_snap_t    snap;
+    uint8_t          need_bg;
+    uint8_t          need_top;
+    uint8_t          need_strip;
+    uint8_t          need_chrome;
+    uint8_t          need_btn;
+    uint8_t          need_plot;
+    uint8_t          has_trace;
+    uint16_t         trace_y[SPEC8B_W];
+    uint16_t         trace_lo[SPEC8B_W];
+    uint16_t         trace_hi[SPEC8B_W];
+    uint32_t         row_buf[SPEC8B_W];
 } g_ui;
 
 static inline const samp_pal_t *get_pal(fb_theme_t theme)
@@ -183,6 +224,24 @@ static void draw_dashed_hline(uint16_t x0, uint16_t x1, uint16_t y, uint32_t col
     }
 }
 
+/* Fill a circle clipped strictly inside [x0, x1) x [y0, y1) so dots never bleed past borders */
+static void draw_clipped_circle(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                int32_t cx, int32_t cy, int32_t r, uint32_t col)
+{
+    int32_t r2 = r * r;
+    for (int32_t dy = -r; dy <= r; dy++) {
+        int32_t py = cy + dy;
+        if (py < y0 || py >= y1) continue;
+        for (int32_t dx = -r; dx <= r; dx++) {
+            int32_t px = cx + dx;
+            if (px < x0 || px >= x1) continue;
+            if (dx * dx + dy * dy <= r2) {
+                fb_pixel(g_ui.fb, px, py, col);
+            }
+        }
+    }
+}
+
 static int32_t db_to_y(float db, uint16_t y0, uint16_t h)
 {
     if (db > DB_TOP) db = DB_TOP;
@@ -221,7 +280,7 @@ static void draw_topbar(const samp_ui_state_t *st)
               st->frozen ? p->pill_off : p->pill_on, p->pill_text);
 }
 
-static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *st)
+static void draw_readout_strip(const ui_eng_snap_t *snap, const samp_ui_state_t *st)
 {
     const samp_pal_t *p = get_pal(st->theme);
     char line1[80];
@@ -233,11 +292,11 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
 
     if (st->mode == SAMP_MODE_ALIAS) {
         snprintf(line1, sizeof(line1), "FIN:%5.2f kHz -> ALIAS:%5.2f kHz",
-                 (double)(eng->dac_freq_hz * 0.001f),
-                 (double)(eng->alias_theory_hz * 0.001f));
+                 (double)(snap->dac_freq_hz * 0.001f),
+                 (double)(snap->alias_theory_hz * 0.001f));
         snprintf(right, sizeof(right), "MEAS:%5.2f kHz (%+.0fdB)",
-                 (double)(eng->alias_meas_hz * 0.001f),
-                 (double)eng->alias_peak_db);
+                 (double)(snap->alias_meas_hz * 0.001f),
+                 (double)snap->alias_peak_db);
         snprintf(line2, sizeof(line2),
                  "9A: DAC1(PA4@180k)->ADC1(PA6@8k) | fs/2=4.00kHz | %s | SWEEP:%s",
                  st->hw_jumper_ok ? "HW JUMPER OK" : "SIM FALLBACK",
@@ -260,7 +319,7 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
                             (st->mode == SAMP_MODE_DITHER) ? "+ TPDF Dither (White Floor)" :
                                                              "+ Noise Shaping (1 - z^-1)";
         snprintf(line1, sizeof(line1), "%u-bit %s", (unsigned)st->bits, title);
-        snprintf(right, sizeof(right), "SQNR~%4.1fdB  fs=48k", (double)sqnr);
+        snprintf(right, sizeof(right), "SQNR(theory):%4.1fdB", (double)sqnr);
 
         if (st->mode == SAMP_MODE_QUANT) {
             snprintf(line2, sizeof(line2),
@@ -277,7 +336,7 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
         }
 
         fb_draw_text(g_ui.fb, 24U, 54U, line1, &Font20, p->trace, p->card);
-        fb_draw_text(g_ui.fb, 558U, 57U, right, &Font16, p->marker, p->card);
+        fb_draw_text(g_ui.fb, 567U, 57U, right, &Font16, p->marker, p->card);
         fb_draw_text(g_ui.fb, 24U, 79U, line2, &Font12, p->muted, p->card);
     }
 }
@@ -287,8 +346,9 @@ static void draw_panel_chrome(const samp_ui_state_t *st)
     const samp_pal_t *p = get_pal(st->theme);
     char lbl[24];
 
-    /* Clear entire visualization region cleanly when switching layouts */
-    ui_fill_rect(g_ui.fb, 0U, 98U, FB_UI_W, 322U, p->bg);
+    /* Clear entire visualization region down to BTN_Y0 (y = 98..425) so axis labels
+     * including Font12 underscores at y = 420 are completely erased on mode switches. */
+    ui_fill_rect(g_ui.fb, 0U, 98U, FB_UI_W, (uint16_t)(BTN_Y0 - 98U), p->bg);
 
     if (st->mode == SAMP_MODE_ALIAS) {
         /* Left panel header + axes */
@@ -368,21 +428,26 @@ static void draw_panel_chrome(const samp_ui_state_t *st)
     }
 }
 
-static void draw_spectrum_trace(const samp_engine_t *eng, const samp_pal_t *p,
-                                uint16_t x0, uint16_t y0, uint16_t w, uint16_t h,
-                                float fmax_hz)
+/* Precompute per-column spectrum Y and 2-px vertical stroke bounds in SRAM */
+static void prepare_trace_columns(const samp_engine_t *eng,
+                                  uint16_t y0, uint16_t w, uint16_t h,
+                                  float fmax_hz)
 {
     uint32_t nbins = eng->active_fft_n / 2U + 1U;
-    if (nbins < 2U || eng->active_fs <= 0.0f) return;
+    if (nbins < 2U || eng->active_fs <= 0.0f) {
+        g_ui.has_trace = 0U;
+        return;
+    }
 
-    float df = eng->active_fs / (float)eng->active_fft_n;
-    uint8_t dense_px = ((fmax_hz / df) < (float)(w - 1U)) ? 1U : 0U;
+    const float df = eng->active_fs / (float)eng->active_fft_n;
+    const uint8_t dense_px = ((fmax_hz / df) < (float)(w - 1U)) ? 1U : 0U;
+    const int32_t y_min = (int32_t)y0 + 1;
+    const int32_t y_max = (int32_t)(y0 + h) - 2;
     int32_t prev_y = -1;
 
     for (uint16_t px = 1U; px < (uint16_t)(w - 1U); px++) {
         float best = DB_BOT;
         if (dense_px) {
-            /* Interpolate smoothly when pixels are denser than FFT bins */
             float bf = ((float)px / (float)(w - 1U)) * (fmax_hz / df);
             int32_t i0 = (int32_t)floorf(bf);
             int32_t i1 = i0 + 1;
@@ -406,68 +471,164 @@ static void draw_spectrum_trace(const samp_engine_t *eng, const samp_pal_t *p,
         }
 
         int32_t y = db_to_y(best, y0, h);
-        uint16_t x = (uint16_t)(x0 + px);
-        if (y < (int32_t)(y0 + h - 1U)) {
-            fb_vline(g_ui.fb, x, (uint16_t)y, (uint16_t)((y0 + h - 1U) - (uint16_t)y), p->trace_fill);
+        int32_t lo = (prev_y >= 0 && prev_y < y) ? (prev_y - 1) : (y - 1);
+        int32_t hi = (prev_y >= 0 && prev_y > y) ? prev_y : y;
+        if (lo < y_min) lo = y_min;
+        if (hi > y_max) hi = y_max;
+
+        g_ui.trace_y[px]  = (uint16_t)y;
+        g_ui.trace_lo[px] = (uint16_t)lo;
+        g_ui.trace_hi[px] = (uint16_t)hi;
+        prev_y = y;
+    }
+    g_ui.has_trace = 1U;
+}
+
+/* Render one horizontal strip [ry0 .. ry1) of the active spectrum panel row-by-row.
+ * Composing each row in zero-wait-state SRAM and copying sequentially to SDRAM
+ * eliminates flicker, avoids uncached vertical-stride stalls, and keeps every
+ * slice under ~1 ms regardless of spectrum height (ovr = 0 at 48 kHz). */
+static void draw_spectrum_slice(uint32_t slice_idx)
+{
+    const samp_ui_state_t *st = &g_ui.cur;
+    const samp_pal_t *p = get_pal(st->theme);
+    const uint8_t is_8a = (st->mode == SAMP_MODE_ALIAS) ? 1U : 0U;
+    const uint16_t x0 = is_8a ? SPEC8A_X0 : SPEC8B_X0;
+    const uint16_t y0 = is_8a ? SPEC8A_Y0 : SPEC8B_Y0;
+    const uint16_t w  = is_8a ? SPEC8A_W  : SPEC8B_W;
+    const uint16_t h  = is_8a ? SPEC8A_H  : SPEC8B_H;
+
+    const uint16_t ry_start = (uint16_t)(slice_idx * PLOT_SLICE_H);
+    const uint16_t ry_end   = (slice_idx + 1U < PLOT_SLICES) ? (uint16_t)(ry_start + PLOT_SLICE_H) : h;
+
+    /* Precompute horizontal dB gridline Y positions (-20, -40, -60, -80 dB) */
+    uint16_t hgrid[4];
+    for (uint32_t i = 0; i < 4U; i++) {
+        hgrid[i] = (uint16_t)db_to_y((float)(-20 * (int32_t)(i + 1U)), y0, h);
+    }
+
+    /* Precompute vertical gridline X offsets (relative to x0) */
+    uint16_t vgrid[5];
+    uint32_t vgrid_n = 0U;
+    uint32_t ndiv = (is_8a || st->mode == SAMP_MODE_INVERT) ? 4U : 6U;
+    for (uint32_t i = 1U; i < ndiv; i++) {
+        vgrid[vgrid_n++] = (uint16_t)((i * w) / ndiv);
+    }
+
+    /* Optional 0-4 kHz shaded band width (relative to x0) */
+    const uint16_t band_w = (!is_8a && st->mode != SAMP_MODE_INVERT) ? (uint16_t)(w / 6U) : 0U;
+
+    /* Dashed vertical marker X offset (relative to x0) */
+    uint16_t marker_rx = 0U;
+    if (is_8a) {
+        float fa_frac = g_ui.snap.alias_theory_hz / 4000.0f;
+        if (fa_frac < 0.0f) fa_frac = 0.0f;
+        if (fa_frac > 1.0f) fa_frac = 1.0f;
+        marker_rx = (uint16_t)((uint32_t)lroundf(fa_frac * (float)(w - 2U)) + 1U);
+    } else if (st->mode == SAMP_MODE_INVERT) {
+        marker_rx = (uint16_t)(w / 2U);
+    } else {
+        marker_rx = (uint16_t)(w / 6U);
+    }
+
+    const uint32_t col_card   = p->card;
+    const uint32_t col_band   = p->band_tint;
+    const uint32_t col_grid   = p->grid;
+    const uint32_t col_fill   = p->trace_fill;
+    const uint32_t col_trace  = p->trace;
+    const uint32_t col_marker = p->marker;
+    const uint32_t col_border = p->border;
+
+    for (uint16_t ry = ry_start; ry < ry_end; ry++) {
+        const uint16_t y = (uint16_t)(y0 + ry);
+        uint32_t *row = g_ui.row_buf;
+
+        if (ry == 0U || ry == (uint16_t)(h - 1U)) {
+            for (uint16_t px = 0U; px < w; px++) row[px] = col_border;
+        } else {
+            uint8_t is_hgrid = (y == hgrid[0] || y == hgrid[1] ||
+                                y == hgrid[2] || y == hgrid[3]) ? 1U : 0U;
+            if (is_hgrid) {
+                for (uint16_t px = 1U; px < (uint16_t)(w - 1U); px++) row[px] = col_grid;
+            } else {
+                uint16_t px = 1U;
+                if (band_w > 0U) {
+                    uint16_t bend = (band_w < (uint16_t)(w - 1U)) ? (uint16_t)(band_w + 1U) : (uint16_t)(w - 1U);
+                    for (; px < bend; px++) row[px] = col_band;
+                }
+                for (; px < (uint16_t)(w - 1U); px++) row[px] = col_card;
+                for (uint32_t g = 0; g < vgrid_n; g++) {
+                    row[vgrid[g]] = col_grid;
+                }
+            }
+
+            if (g_ui.has_trace) {
+                for (uint16_t px = 1U; px < (uint16_t)(w - 1U); px++) {
+                    if (y >= g_ui.trace_lo[px] && y <= g_ui.trace_hi[px]) {
+                        row[px] = col_trace;
+                    } else if (y > g_ui.trace_hi[px]) {
+                        row[px] = col_fill;
+                    }
+                }
+            }
+
+            if (marker_rx > 0U && marker_rx < (uint16_t)(w - 1U) && ((ry - 1U) % 6U) < 3U) {
+                row[marker_rx] = col_marker;
+            }
+
+            row[0] = col_border;
+            row[w - 1U] = col_border;
         }
-        if (prev_y >= 0) {
-            fb_draw_line(g_ui.fb, (int32_t)x - 1, prev_y, (int32_t)x, y, p->trace);
-            if (y > (int32_t)y0 + 1) {
-                fb_draw_line(g_ui.fb, (int32_t)x - 1, prev_y - 1, (int32_t)x, y - 1, p->trace);
+
+        memcpy(&g_ui.fb[(uint32_t)y * FB_UI_W + x0], row, (size_t)w * sizeof(uint32_t));
+    }
+
+    /* Overlay static annotations on slice 0 (top 68 rows) for 9B */
+    if (!is_8a && slice_idx == 0U) {
+        if (st->mode == SAMP_MODE_INVERT) {
+            uint16_t x_mid = (uint16_t)(SPEC8B_X0 + SPEC8B_W / 2U);
+            fb_draw_text(g_ui.fb, (uint16_t)(x_mid + 6U), (uint16_t)(SPEC8B_Y0 + 8U),
+                         "Mirror Axis: 2.0 kHz", &Font12, p->marker, p->card);
+        } else {
+            fb_draw_text(g_ui.fb, (uint16_t)(SPEC8B_X0 + 6U), (uint16_t)(SPEC8B_Y0 + 8U),
+                         "0-4kHz Audio", &Font12, p->marker, p->band_tint);
+            if (st->mode == SAMP_MODE_NSHAPE) {
+                fb_draw_text(g_ui.fb, (uint16_t)(SPEC8B_X1 - 216U), (uint16_t)(SPEC8B_Y0 + 8U),
+                             "Noise pushed high (+20dB/dec)", &Font12, p->marker, p->card);
             }
         }
-        prev_y = y;
+    }
+
+    /* Overlay clipped peak dot + tag on final slice for 9A */
+    if (is_8a && slice_idx == PLOT_SLICES - 1U) {
+        float fm_frac = g_ui.snap.alias_meas_hz / 4000.0f;
+        if (fm_frac < 0.0f) fm_frac = 0.0f;
+        if (fm_frac > 1.0f) fm_frac = 1.0f;
+        int32_t x_pk = (int32_t)SPEC8A_X0 + (int32_t)lroundf(fm_frac * (float)(SPEC8A_W - 2U)) + 1;
+        int32_t y_pk = db_to_y(g_ui.snap.alias_peak_db, SPEC8A_Y0, SPEC8A_H);
+        draw_clipped_circle((int32_t)SPEC8A_X0 + 1, (int32_t)SPEC8A_Y0 + 1,
+                            (int32_t)SPEC8A_X1 - 1, (int32_t)SPEC8A_Y1 - 1,
+                            x_pk, y_pk, 5, p->marker);
+        draw_clipped_circle((int32_t)SPEC8A_X0 + 1, (int32_t)SPEC8A_Y0 + 1,
+                            (int32_t)SPEC8A_X1 - 1, (int32_t)SPEC8A_Y1 - 1,
+                            x_pk, y_pk, 2, p->card);
+
+        char tag[24];
+        snprintf(tag, sizeof(tag), "%.2f kHz", (double)(g_ui.snap.alias_meas_hz * 0.001f));
+        int32_t tx = x_pk + 9;
+        if (tx + 62 > (int32_t)SPEC8A_X1 - 4) tx = x_pk - 68;
+        int32_t ty = y_pk - 6;
+        if (ty < (int32_t)SPEC8A_Y0 + 4) ty = (int32_t)SPEC8A_Y0 + 4;
+        if (ty > (int32_t)SPEC8A_Y1 - 16) ty = (int32_t)SPEC8A_Y1 - 16;
+        fb_draw_text(g_ui.fb, (uint16_t)tx, (uint16_t)ty, tag, &Font12, p->marker, p->card);
     }
 }
 
-static void draw_plots_8a(const samp_engine_t *eng, const samp_ui_state_t *st)
+static void draw_fold_panel_8a(void)
 {
+    const samp_ui_state_t *st = &g_ui.cur;
     const samp_pal_t *p = get_pal(st->theme);
 
-    /* ---- Left: 0..4 kHz Sampled FFT ---- */
-    ui_fill_rect(g_ui.fb, SPEC8A_X0, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, p->card);
-
-    /* Horizontal dB gridlines */
-    for (int32_t db = -20; db >= -80; db -= 20) {
-        int32_t y = db_to_y((float)db, SPEC8A_Y0, SPEC8A_H);
-        fb_hline(g_ui.fb, SPEC8A_X0, (uint16_t)y, SPEC8A_W, p->grid);
-    }
-    /* Vertical frequency gridlines (1k, 2k, 3k) */
-    for (uint32_t i = 1U; i <= 3U; i++) {
-        uint16_t x = (uint16_t)(SPEC8A_X0 + (i * SPEC8A_W) / 4U);
-        fb_vline(g_ui.fb, x, SPEC8A_Y0, SPEC8A_H, p->grid);
-    }
-
-    draw_spectrum_trace(eng, p, SPEC8A_X0, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, 4000.0f);
-
-    /* Dashed theoretical alias marker */
-    float fa_frac = eng->alias_theory_hz / 4000.0f;
-    if (fa_frac < 0.0f) fa_frac = 0.0f;
-    if (fa_frac > 1.0f) fa_frac = 1.0f;
-    uint16_t x_th = (uint16_t)(SPEC8A_X0 + (uint32_t)lroundf(fa_frac * (float)(SPEC8A_W - 2U)) + 1U);
-    draw_dashed_vline(x_th, SPEC8A_Y0 + 1U, SPEC8A_Y1 - 1U, p->marker);
-
-    /* Highlight measured peak dot */
-    float fm_frac = eng->alias_meas_hz / 4000.0f;
-    if (fm_frac < 0.0f) fm_frac = 0.0f;
-    if (fm_frac > 1.0f) fm_frac = 1.0f;
-    int32_t x_pk = (int32_t)SPEC8A_X0 + (int32_t)lroundf(fm_frac * (float)(SPEC8A_W - 2U)) + 1;
-    int32_t y_pk = db_to_y(eng->alias_peak_db, SPEC8A_Y0, SPEC8A_H);
-    fb_fill_circle(g_ui.fb, x_pk, y_pk, 5, p->marker);
-    fb_fill_circle(g_ui.fb, x_pk, y_pk, 2, p->card);
-
-    /* Peak tag */
-    char tag[24];
-    snprintf(tag, sizeof(tag), "%.2f kHz", (double)(eng->alias_meas_hz * 0.001f));
-    int32_t tx = x_pk + 9;
-    if (tx + 62 > (int32_t)SPEC8A_X1 - 4) tx = x_pk - 68;
-    int32_t ty = y_pk - 6;
-    if (ty < (int32_t)SPEC8A_Y0 + 4) ty = (int32_t)SPEC8A_Y0 + 4;
-    fb_draw_text(g_ui.fb, (uint16_t)tx, (uint16_t)ty, tag, &Font12, p->marker, p->card);
-
-    fb_draw_rect(g_ui.fb, SPEC8A_X0, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, p->border);
-
-    /* ---- Right: Analytical Aliasing Folding Diagram ---- */
     ui_fill_rect(g_ui.fb, FOLD_X0, FOLD_Y0, FOLD_W, FOLD_H, p->card);
 
     /* Horizontal grid (1k, 2k, 3k) */
@@ -495,9 +656,9 @@ static void draw_plots_8a(const samp_engine_t *eng, const samp_ui_state_t *st)
         fb_draw_line(g_ui.fb, (int32_t)xz2, y_bot - dy, (int32_t)FOLD_X1 - 2, y_top + dy, p->fold_curve);
     }
 
-    /* Current operating point (f_in, f_alias) */
-    float xfrac = eng->dac_freq_hz / FOLD_FIN_MAX;
-    float yfrac = eng->alias_theory_hz / FOLD_FA_MAX;
+    /* Current operating point (f_in, f_alias), strictly clipped inside inner frame */
+    float xfrac = g_ui.snap.dac_freq_hz / FOLD_FIN_MAX;
+    float yfrac = g_ui.snap.alias_theory_hz / FOLD_FA_MAX;
     if (xfrac < 0.0f) xfrac = 0.0f;
     if (xfrac > 1.0f) xfrac = 1.0f;
     if (yfrac < 0.0f) yfrac = 0.0f;
@@ -508,58 +669,14 @@ static void draw_plots_8a(const samp_engine_t *eng, const samp_ui_state_t *st)
 
     draw_dashed_hline((uint16_t)(FOLD_X0 + 1U), (uint16_t)cx, (uint16_t)cy, p->marker);
     draw_dashed_vline((uint16_t)cx, (uint16_t)cy, (uint16_t)(FOLD_Y1 - 1U), p->marker);
-    fb_fill_circle(g_ui.fb, cx, cy, 6, p->marker);
-    fb_fill_circle(g_ui.fb, cx, cy, 2, p->card);
+    draw_clipped_circle((int32_t)FOLD_X0 + 1, (int32_t)FOLD_Y0 + 1,
+                        (int32_t)FOLD_X1 - 1, (int32_t)FOLD_Y1 - 1,
+                        cx, cy, 6, p->marker);
+    draw_clipped_circle((int32_t)FOLD_X0 + 1, (int32_t)FOLD_Y0 + 1,
+                        (int32_t)FOLD_X1 - 1, (int32_t)FOLD_Y1 - 1,
+                        cx, cy, 2, p->card);
 
     fb_draw_rect(g_ui.fb, FOLD_X0, FOLD_Y0, FOLD_W, FOLD_H, p->border);
-}
-
-static void draw_plots_8b(const samp_engine_t *eng, const samp_ui_state_t *st)
-{
-    const samp_pal_t *p = get_pal(st->theme);
-    float fmax = (st->mode == SAMP_MODE_INVERT) ? 4000.0f : 24000.0f;
-
-    ui_fill_rect(g_ui.fb, SPEC8B_X0, SPEC8B_Y0, SPEC8B_W, SPEC8B_H, p->card);
-
-    /* Shaded 0-4 kHz audio band in 48 kHz quantization/dither/shaping modes */
-    uint16_t x_4k = (uint16_t)(SPEC8B_X0 + SPEC8B_W / 6U);
-    if (st->mode != SAMP_MODE_INVERT) {
-        ui_fill_rect(g_ui.fb, SPEC8B_X0 + 1U, SPEC8B_Y0 + 1U,
-                     (uint16_t)(x_4k - SPEC8B_X0), SPEC8B_H - 2U, p->band_tint);
-    }
-
-    /* Horizontal dB gridlines */
-    for (int32_t db = -20; db >= -80; db -= 20) {
-        int32_t y = db_to_y((float)db, SPEC8B_Y0, SPEC8B_H);
-        fb_hline(g_ui.fb, SPEC8B_X0, (uint16_t)y, SPEC8B_W, p->grid);
-    }
-
-    /* Vertical frequency gridlines */
-    uint32_t ndiv = (st->mode == SAMP_MODE_INVERT) ? 4U : 6U;
-    for (uint32_t i = 1U; i < ndiv; i++) {
-        uint16_t x = (uint16_t)(SPEC8B_X0 + (i * SPEC8B_W) / ndiv);
-        fb_vline(g_ui.fb, x, SPEC8B_Y0, SPEC8B_H, p->grid);
-    }
-
-    draw_spectrum_trace(eng, p, SPEC8B_X0, SPEC8B_Y0, SPEC8B_W, SPEC8B_H, fmax);
-
-    /* Overlay key DSP reference markers */
-    if (st->mode == SAMP_MODE_INVERT) {
-        uint16_t x_mid = (uint16_t)(SPEC8B_X0 + SPEC8B_W / 2U);
-        draw_dashed_vline(x_mid, SPEC8B_Y0 + 1U, SPEC8B_Y1 - 1U, p->marker);
-        fb_draw_text(g_ui.fb, (uint16_t)(x_mid + 6U), (uint16_t)(SPEC8B_Y0 + 8U),
-                     "Mirror Axis: 2.0 kHz", &Font12, p->marker, p->card);
-    } else {
-        draw_dashed_vline(x_4k, SPEC8B_Y0 + 1U, SPEC8B_Y1 - 1U, p->marker);
-        fb_draw_text(g_ui.fb, (uint16_t)(SPEC8B_X0 + 6U), (uint16_t)(SPEC8B_Y0 + 8U),
-                     "0-4kHz Audio", &Font12, p->marker, p->band_tint);
-        if (st->mode == SAMP_MODE_NSHAPE) {
-            fb_draw_text(g_ui.fb, (uint16_t)(SPEC8B_X1 - 216U), (uint16_t)(SPEC8B_Y0 + 8U),
-                         "Noise pushed high (+20dB/dec)", &Font12, p->marker, p->card);
-        }
-    }
-
-    fb_draw_rect(g_ui.fb, SPEC8B_X0, SPEC8B_Y0, SPEC8B_W, SPEC8B_H, p->border);
 }
 
 static void draw_buttons(const samp_ui_state_t *st)
@@ -602,6 +719,52 @@ static void draw_buttons(const samp_ui_state_t *st)
     }
 }
 
+static void start_job(const samp_engine_t *eng, const samp_ui_state_t *st, uint8_t force_full)
+{
+    uint8_t theme_changed = force_full || (st->theme != g_ui.prev.theme);
+    uint8_t mode_changed  = theme_changed || (st->mode != g_ui.prev.mode);
+    uint8_t top_dirty     = mode_changed ||
+                            (st->active_linein != g_ui.prev.active_linein) ||
+                            (st->hw_jumper_ok != g_ui.prev.hw_jumper_ok) ||
+                            (st->frozen != g_ui.prev.frozen);
+    uint8_t btn_dirty     = top_dirty ||
+                            (st->bits != g_ui.prev.bits) ||
+                            (st->auto_sweep != g_ui.prev.auto_sweep) ||
+                            (st->input_sel != g_ui.prev.input_sel) ||
+                            (st->muted != g_ui.prev.muted);
+    uint8_t plot_dirty    = theme_changed || mode_changed || !st->frozen || btn_dirty;
+
+    /* 9B readout strip is purely static per (mode, bits, theme); only 9A has live FIN/MEAS */
+    uint8_t strip_dirty   = theme_changed || mode_changed ||
+                            (st->bits != g_ui.prev.bits) ||
+                            (st->mode == SAMP_MODE_ALIAS && (!st->frozen || btn_dirty));
+
+    g_ui.cur          = *st;
+    g_ui.snap.dac_freq_hz     = eng->dac_freq_hz;
+    g_ui.snap.alias_theory_hz = eng->alias_theory_hz;
+    g_ui.snap.alias_meas_hz   = eng->alias_meas_hz;
+    g_ui.snap.alias_peak_db   = eng->alias_peak_db;
+
+    g_ui.need_bg      = theme_changed ? 1U : 0U;
+    g_ui.need_top     = top_dirty ? 1U : 0U;
+    g_ui.need_strip   = strip_dirty ? 1U : 0U;
+    g_ui.need_chrome  = mode_changed ? 1U : 0U;
+    g_ui.need_btn     = btn_dirty ? 1U : 0U;
+    g_ui.need_plot    = plot_dirty ? 1U : 0U;
+
+    if (plot_dirty) {
+        if (st->mode == SAMP_MODE_ALIAS) {
+            prepare_trace_columns(eng, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, 4000.0f);
+        } else {
+            float fmax = (st->mode == SAMP_MODE_INVERT) ? 4000.0f : 24000.0f;
+            prepare_trace_columns(eng, SPEC8B_Y0, SPEC8B_W, SPEC8B_H, fmax);
+        }
+    }
+
+    g_ui.prev  = *st;
+    g_ui.stage = UI_STAGE_BG_TOP;
+}
+
 uint8_t samp_ui_init(uint32_t *fb, const samp_engine_t *eng, const samp_ui_state_t *st)
 {
     memset(&g_ui, 0, sizeof(g_ui));
@@ -622,64 +785,112 @@ uint8_t samp_ui_init(uint32_t *fb, const samp_engine_t *eng, const samp_ui_state
     return 1U;
 }
 
+void samp_ui_begin_update(const samp_engine_t *eng, const samp_ui_state_t *st)
+{
+    if (!g_ui.ready) return;
+    start_job(eng, st, 0U);
+}
+
+uint8_t samp_ui_step(void)
+{
+    if (!g_ui.ready || g_ui.stage == UI_STAGE_IDLE) return 0U;
+
+    const samp_pal_t *p = get_pal(g_ui.cur.theme);
+
+    while (g_ui.stage != UI_STAGE_IDLE) {
+        ui_stage_t s = g_ui.stage;
+        switch (s) {
+        case UI_STAGE_BG_TOP:
+            g_ui.stage = UI_STAGE_BG_BOT;
+            if (g_ui.need_bg) {
+                ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, FB_UI_H / 2U, p->bg);
+                return 1U;
+            }
+            break;
+        case UI_STAGE_BG_BOT:
+            g_ui.stage = UI_STAGE_TOPBAR;
+            if (g_ui.need_bg) {
+                ui_fill_rect(g_ui.fb, 0U, FB_UI_H / 2U, FB_UI_W, FB_UI_H / 2U, p->bg);
+                return 1U;
+            }
+            break;
+        case UI_STAGE_TOPBAR:
+            g_ui.stage = UI_STAGE_STRIP;
+            if (g_ui.need_top) {
+                draw_topbar(&g_ui.cur);
+                return 1U;
+            }
+            break;
+        case UI_STAGE_STRIP:
+            g_ui.stage = UI_STAGE_CHROME;
+            if (g_ui.need_strip) {
+                draw_readout_strip(&g_ui.snap, &g_ui.cur);
+                return 1U;
+            }
+            break;
+        case UI_STAGE_CHROME:
+            g_ui.stage = UI_STAGE_BUTTONS;
+            if (g_ui.need_chrome) {
+                draw_panel_chrome(&g_ui.cur);
+                return 1U;
+            }
+            break;
+        case UI_STAGE_BUTTONS:
+            g_ui.stage = UI_STAGE_PLOT_0;
+            if (g_ui.need_btn) {
+                draw_buttons(&g_ui.cur);
+                return 1U;
+            }
+            break;
+        case UI_STAGE_PLOT_0:
+        case UI_STAGE_PLOT_1:
+        case UI_STAGE_PLOT_2:
+        case UI_STAGE_PLOT_3: {
+            uint32_t idx = (uint32_t)(s - UI_STAGE_PLOT_0);
+            if (idx + 1U < PLOT_SLICES) {
+                g_ui.stage = (ui_stage_t)(UI_STAGE_PLOT_0 + idx + 1U);
+            } else {
+                g_ui.stage = (g_ui.cur.mode == SAMP_MODE_ALIAS) ? UI_STAGE_FOLD : UI_STAGE_IDLE;
+            }
+            if (g_ui.need_plot) {
+                draw_spectrum_slice(idx);
+                return (g_ui.stage != UI_STAGE_IDLE) ? 1U : 0U;
+            }
+            break;
+        }
+        case UI_STAGE_FOLD:
+            g_ui.stage = UI_STAGE_IDLE;
+            if (g_ui.need_plot && g_ui.cur.mode == SAMP_MODE_ALIAS) {
+                draw_fold_panel_8a();
+            }
+            return 0U;
+        default:
+            g_ui.stage = UI_STAGE_IDLE;
+            return 0U;
+        }
+    }
+    return 0U;
+}
+
+uint8_t samp_ui_is_busy(void)
+{
+    return (g_ui.stage != UI_STAGE_IDLE) ? 1U : 0U;
+}
+
 void samp_ui_redraw_all(const samp_engine_t *eng, const samp_ui_state_t *st)
 {
     if (!g_ui.ready) return;
-
-    const samp_pal_t *p = get_pal(st->theme);
-    ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, FB_UI_H, p->bg);
-    draw_topbar(st);
-    draw_readout_strip(eng, st);
-    draw_panel_chrome(st);
-    if (st->mode == SAMP_MODE_ALIAS) {
-        draw_plots_8a(eng, st);
-    } else {
-        draw_plots_8b(eng, st);
+    start_job(eng, st, 1U);
+    while (samp_ui_step()) {
     }
-    draw_buttons(st);
-    g_ui.prev = *st;
 }
 
 void samp_ui_update(const samp_engine_t *eng, const samp_ui_state_t *st)
 {
     if (!g_ui.ready) return;
-
-    if (st->theme != g_ui.prev.theme) {
-        samp_ui_redraw_all(eng, st);
-        return;
+    start_job(eng, st, 0U);
+    while (samp_ui_step()) {
     }
-
-    uint8_t mode_changed = (st->mode != g_ui.prev.mode);
-    uint8_t top_dirty = mode_changed ||
-                        (st->active_linein != g_ui.prev.active_linein) ||
-                        (st->hw_jumper_ok != g_ui.prev.hw_jumper_ok) ||
-                        (st->frozen != g_ui.prev.frozen);
-    uint8_t btn_dirty = top_dirty ||
-                        (st->bits != g_ui.prev.bits) ||
-                        (st->auto_sweep != g_ui.prev.auto_sweep) ||
-                        (st->input_sel != g_ui.prev.input_sel) ||
-                        (st->muted != g_ui.prev.muted);
-
-    if (top_dirty) {
-        draw_topbar(st);
-    }
-    if (mode_changed) {
-        draw_panel_chrome(st);
-    }
-    if (btn_dirty) {
-        draw_buttons(st);
-    }
-
-    if (!st->frozen || btn_dirty) {
-        draw_readout_strip(eng, st);
-        if (st->mode == SAMP_MODE_ALIAS) {
-            draw_plots_8a(eng, st);
-        } else {
-            draw_plots_8b(eng, st);
-        }
-    }
-
-    g_ui.prev = *st;
 }
 
 #ifndef HOST_SIM

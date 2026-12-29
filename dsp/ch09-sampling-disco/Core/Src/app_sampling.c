@@ -102,6 +102,7 @@ static samp_engine_t g_samp;
 
 /* UI + button + telemetry state */
 static uint8_t  g_lcd_ok = 0;
+static uint8_t  g_ui_dirty = 0;
 static uint32_t g_last_ui_ms = 0;
 static uint32_t g_last_status_ms = 0;
 static uint32_t g_last_btn_ms = 0;
@@ -514,6 +515,7 @@ static void run_samp_benchmark(void)
 
 static void handle_ui_event(samp_ui_evt_t evt)
 {
+    g_ui_dirty = 1U;
     switch (evt) {
     case SAMP_UI_EVT_CYCLE_MODE:
         samp_engine_set_mode(&g_samp, (samp_mode_t)((g_samp.mode + 1U) % SAMP_MODE_COUNT));
@@ -568,41 +570,50 @@ static void poll_uart_cli(void)
     switch (ch) {
     case '0': case '1': case '2': case '3': case '4':
         samp_engine_set_mode(&g_samp, (samp_mode_t)(ch - '0'));
+        g_ui_dirty = 1U;
         print_status();
         break;
     case '[':
         g_samp.auto_sweep = 0U;
         samp_engine_set_dac_freq(&g_samp, g_samp.dac_freq_hz - 500.0f);
         dac_update_phase_inc(g_samp.dac_freq_hz);
+        g_ui_dirty = 1U;
         print_status();
         break;
     case ']':
         g_samp.auto_sweep = 0U;
         samp_engine_set_dac_freq(&g_samp, g_samp.dac_freq_hz + 500.0f);
         dac_update_phase_inc(g_samp.dac_freq_hz);
+        g_ui_dirty = 1U;
         print_status();
         break;
     case 's': case 'S':
         g_samp.auto_sweep ^= 1U;
+        g_ui_dirty = 1U;
         print_status();
         break;
     case 'b': case 'B':
         samp_engine_cycle_bits(&g_samp);
+        g_ui_dirty = 1U;
         print_status();
         break;
     case 'i': case 'I':
         g_input_sel = (input_sel_t)((g_input_sel + 1U) % INPUT_SEL_COUNT);
+        g_ui_dirty = 1U;
         print_status();
         break;
     case 'm': case 'M':
         g_muted ^= 1U;
+        g_ui_dirty = 1U;
         print_status();
         break;
     case 'f': case 'F':
         g_frozen ^= 1U;
+        g_ui_dirty = 1U;
         break;
     case 't': case 'T':
         g_theme = (g_theme == FB_THEME_DARK) ? FB_THEME_LIGHT : FB_THEME_DARK;
+        g_ui_dirty = 1U;
         break;
     case '+': case '=':
         if (g_volume <= 90U) g_volume = (uint8_t)(g_volume + 5U);
@@ -824,19 +835,26 @@ void app_sampling_loop(void)
     }
     g_btn_prev = btn;
 
-    /* 3. Split touch + FFT analysis and LCD redraw across post-audio-block windows */
+    /* 3. Spread FFT analysis and sliced LCD rendering across 5.33 ms post-audio windows */
     if (audio_serviced && g_tx_state == BUF_NONE) {
-        if (ui_draw_pending) {
+        if (samp_ui_is_busy()) {
+            samp_ui_step();
+        } else if (ui_draw_pending) {
             ui_draw_pending = 0U;
             if (g_lcd_ok) {
                 samp_ui_state_t st = make_ui_state();
-                samp_ui_update(&g_samp, &st);
+                samp_ui_begin_update(&g_samp, &st);
+                samp_ui_step();
             }
-        } else if (now - g_last_ui_ms >= UI_REFRESH_MS) {
-            float dt = (float)(now - g_last_ui_ms) * 0.001f;
-            g_last_ui_ms = now;
+        } else if (g_ui_dirty || (now - g_last_ui_ms >= UI_REFRESH_MS)) {
+            uint8_t timed = (now - g_last_ui_ms >= UI_REFRESH_MS) ? 1U : 0U;
+            float dt = timed ? ((float)(now - g_last_ui_ms) * 0.001f) : 0.0f;
+            if (timed) {
+                g_last_ui_ms = now;
+            }
+            g_ui_dirty = 0U;
 
-            if (g_lcd_ok) {
+            if (g_lcd_ok && timed) {
                 samp_ui_evt_t evt = samp_ui_poll_touch(now);
                 if (evt != SAMP_UI_EVT_NONE) {
                     handle_ui_event(evt);
@@ -845,7 +863,7 @@ void app_sampling_loop(void)
 
             if (!g_frozen) {
                 if (g_samp.mode == SAMP_MODE_ALIAS) {
-                    if (g_samp.auto_sweep) {
+                    if (g_samp.auto_sweep && dt > 0.0f) {
                         samp_engine_step_sweep(&g_samp, dt);
                         dac_update_phase_inc(g_samp.dac_freq_hz);
                     }

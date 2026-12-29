@@ -58,22 +58,22 @@ Measured on **STM32F769NIH6 @ 216 MHz** (`I-Cache ON`, `D-Cache OFF`, `arm-none-
 
 | Mode | Cycles / Blk | Time (us) | 48 kHz CPU % |
 | --- | ---: | ---: | ---: |
-| `Mode 0 ALIAS` | 53,065 | 245.7 | 4.6% |
-| `Mode 1 INVERT` | 11,906 | 55.1 | 1.0% |
+| `Mode 0 ALIAS` | 53,071 | 245.7 | 4.6% |
+| `Mode 1 INVERT` | 11,908 | 55.1 | 1.0% |
 | `Mode 2 QUANT` | 11,643 | 53.9 | 1.0% |
-| `Mode 3 DITHER` | 19,593 | 90.7 | 1.7% |
-| `Mode 4 NSHAPE` | 25,733 | 119.1 | 2.2% |
+| `Mode 3 DITHER` | 19,591 | 90.7 | 1.7% |
+| `Mode 4 NSHAPE` | 25,736 | 119.1 | 2.2% |
 
 | Display FFT Helper (~15 Hz refresh) | Cycles | Time (us) | Avg CPU % |
 | --- | ---: | ---: | ---: |
-| `512-pt` (`9A @ 8 kHz`) | 258,646 | 1197.4 | 1.8% |
-| `1024-pt` (`9B @ 48 kHz`, incl. `log10f` + EMA) | 568,313 | 2631.1 | 3.9% |
+| `512-pt` (`9A @ 8 kHz`) | 258,720 | 1197.8 | 1.8% |
+| `1024-pt` (`9B @ 48 kHz`, incl. `log10f` + EMA) | 574,060 | 2657.7 | 4.0% |
 
 Key observations:
 
 - **Negligible 9B DSP cost**: All four 48 kHz audio processing modes (`INVERT`, `QUANT`, `DITHER`, `NSHAPE`) run in `1.0-2.2%` CPU (`54-119 us` per `5.33 ms` block).
 - **Mode 0 monitor tone**: `ALIAS` is `4.6%` CPU mainly because it synthesizes the audible folded-frequency monitor tone via per-sample `sinf()`.
-- **Low total load**: Even including the 15 Hz display FFTs (`1.8-3.9%` avg CPU), overall CPU utilization stays below `7%`, and steady-state playback runs with zero overruns (only a one-time `ovr` step occurred on a full-screen redraw in the raw log below).
+- **Zero overruns across all modes**: Composing spectrum rows in zero-wait-state SRAM and copying sequentially to SDRAM in 4 incremental 68-row slices (plus splitting theme/mode clears across `5.33 ms` post-audio windows) keeps every UI slice well under `5.33 ms`, maintaining `ovr=0` across `9A ALIAS (HW PA4->PA6)`, `9B NSHAPE`, and live `MIC`/`LINE` switching.
 
 <details>
 <summary>Raw serial output (<code>USART1 115200 8N1</code>)</summary>
@@ -98,39 +98,23 @@ Key observations:
 
 === Chapter 9 Sampling/Aliasing/Quantization Benchmark (@ 216 MHz, -O2, DTCM) ===
 fs=48000 Hz, B=256 (5.33 ms = 1152000 cyc/blk), 4-bit, 8-blk avg
-  Mode 0 ALIAS   :  53065 cyc ( 245.7 us,  4.6%)
-  Mode 1 INVERT  :  11906 cyc (  55.1 us,  1.0%)
+  Mode 0 ALIAS   :  53071 cyc ( 245.7 us,  4.6%)
+  Mode 1 INVERT  :  11908 cyc (  55.1 us,  1.0%)
   Mode 2 QUANT   :  11643 cyc (  53.9 us,  1.0%)
-  Mode 3 DITHER  :  19593 cyc (  90.7 us,  1.7%)
-  Mode 4 NSHAPE  :  25733 cyc ( 119.1 us,  2.2%)
-  Display FFT 512-pt  (9A @  8 kHz) : 258646 cyc (1197.4 us)
-  Display FFT 1024-pt (9B @ 48 kHz) : 568313 cyc (2631.1 us)
+  Mode 3 DITHER  :  19591 cyc (  90.7 us,  1.7%)
+  Mode 4 NSHAPE  :  25736 cyc ( 119.1 us,  2.2%)
+  Display FFT 512-pt  (9A @  8 kHz) : 258720 cyc (1197.8 us)
+  Display FFT 1024-pt (9B @ 48 kHz) : 574060 cyc (2657.7 us)
 =================================================================================
 
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=0
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=3
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
-[SAMP] 9A ALIAS (SIM) | fin=6000 Hz -> theory=2000 Hz, meas=2000.0 Hz (-2.9 dB) | sweep=0 | ovr=4
+[SAMP] 9A ALIAS (HW PA4->PA6) | fin=6500 Hz -> theory=1500 Hz, meas=1500.0 Hz (-3.3 dB) | sweep=0 | ovr=0
+[SAMP] 9A ALIAS (HW PA4->PA6) | fin=6500 Hz -> theory=1500 Hz, meas=1500.0 Hz (-3.3 dB) | sweep=0 | ovr=0
+[SAMP] 9B 9B: 1st-Order Noise Shaping | bits=4 | in=MIC | vol=60 | cpu=6.3% | ovr=0
+[SAMP] 9B 9B: 1st-Order Noise Shaping | bits=4 | in=MIC | vol=60 | cpu=3.9% | ovr=0
+[SAMP] 9B 9B: 1st-Order Noise Shaping | bits=4 | in=MIC | vol=60 | cpu=4.6% | ovr=0
+[SAMP] 9B 9B: 1st-Order Noise Shaping | bits=4 | in=LINE | vol=60 | cpu=3.4% | ovr=0
+[SAMP] 9B 9B: 1st-Order Noise Shaping | bits=4 | in=LINE | vol=60 | cpu=4.1% | ovr=0
+[SAMP] 9B 9B: 1st-Order Noise Shaping | bits=4 | in=LINE | vol=60 | cpu=3.4% | ovr=0
 ```
 
 </details>

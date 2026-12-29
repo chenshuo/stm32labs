@@ -232,13 +232,16 @@ void samp_engine_process_audio(samp_engine_t *eng,
             float d = (rand_u01(&eng->rng_state) - rand_u01(&eng->rng_state)) * step;
             y = quantize_mid_tread(x + d, step, inv_step);
         } else if (eng->mode == SAMP_MODE_NSHAPE) {
-            /* 1st-order error-feedback noise shaping: H_n(z) = 1 - z^-1 */
+            /* 1st-order error-feedback noise shaping: H_n(z) = 1 - z^-1.
+             * With +/-1 step TPDF dither + +/-0.5 step rounding, normal
+             * quantization error v - y spans [-1.5*step, +1.5*step]. */
             float v = x + eng->ns_err;
             float d = (rand_u01(&eng->rng_state) - rand_u01(&eng->rng_state)) * step;
             y = quantize_mid_tread(v + d, step, inv_step);
+            const float max_err = 1.5f * step;
             float e = v - y;
-            if (e > step)  e = step;
-            if (e < -step) e = -step;
+            if (e > max_err)  e = max_err;
+            if (e < -max_err) e = -max_err;
             eng->ns_err = e;
         }
 
