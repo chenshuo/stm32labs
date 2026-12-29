@@ -365,6 +365,82 @@ static void print_status(void)
            (unsigned long)g_overruns);
 }
 
+static void fill_pitch_bench_block(float *buf, float *phase, uint32_t *seed)
+{
+    const float dp = 2.0f * 3.14159265358979323846f * 450.0f / 32000.0f;
+    float p = *phase;
+    uint32_t s = *seed;
+    for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
+        s = s * 1664525U + 1013904223U;
+        float noise = ((float)(int32_t)(s >> 8) / 8388608.0f) * 0.01f;
+        buf[i] = 0.35f * sinf(p) + 0.15f * sinf(2.0f * p) + 0.08f * sinf(3.0f * p) + noise;
+        p += dp;
+        if (p >= 2.0f * 3.14159265358979323846f) {
+            p -= 2.0f * 3.14159265358979323846f;
+        }
+    }
+    *phase = p;
+    *seed = s;
+}
+
+static void run_pitch_benchmark(void)
+{
+    static const struct {
+        const char  *label;
+        pitch_mode_t mode;
+        uint8_t      wsola;
+        int32_t      semi;
+    } k_cases[] = {
+        { "BYPASS (YIN only)   ", PITCH_MODE_BYPASS,   1U, 7 },
+        { "SHIFT +7st (OLA)    ", PITCH_MODE_SHIFT,    0U, 7 },
+        { "SHIFT +7st (WSOLA)  ", PITCH_MODE_SHIFT,    1U, 7 },
+        { "AUTOTUNE (WSOLA+YIN)", PITCH_MODE_AUTOTUNE, 1U, 0 },
+        { "HARMONY +7st (WSOLA)", PITCH_MODE_HARMONY,  1U, 7 },
+    };
+    const uint32_t budget_cyc = 1728000U; /* 256 / 32000 s @ 216 MHz */
+    float phase = 0.0f;
+    uint32_t seed = 0x12345678U;
+
+    printf("\n=== Chapter 10 WSOLA + YIN Pitch Benchmark (@ 216 MHz, -O2, DTCM) ===\n");
+    printf("fs=32000 Hz, B=256 (8.00 ms = %lu cyc/blk), 16-blk avg/peak\n",
+           (unsigned long)budget_cyc);
+
+    for (uint32_t c = 0; c < sizeof(k_cases) / sizeof(k_cases[0]); c++) {
+        pitch_engine_init(&g_pitch, (float)AUDIO_FS);
+        pitch_engine_set_mode(&g_pitch, k_cases[c].mode);
+        pitch_engine_set_wsola(&g_pitch, k_cases[c].wsola);
+        pitch_engine_set_semitones(&g_pitch, k_cases[c].semi);
+
+        for (uint32_t b = 0; b < 8U; b++) {
+            fill_pitch_bench_block(g_in_buf, &phase, &seed);
+            pitch_engine_process_block(&g_pitch, g_in_buf, g_out_buf);
+        }
+
+        uint64_t sum = 0ULL;
+        uint32_t peak = 0U;
+        for (uint32_t b = 0; b < 16U; b++) {
+            fill_pitch_bench_block(g_in_buf, &phase, &seed);
+            __disable_irq();
+            uint32_t t0 = dwt_cycles();
+            pitch_engine_process_block(&g_pitch, g_in_buf, g_out_buf);
+            uint32_t cyc = dwt_cycles() - t0;
+            __enable_irq();
+            sum += cyc;
+            if (cyc > peak) peak = cyc;
+        }
+        uint32_t avg = (uint32_t)(sum / 16ULL);
+        float avg_us = (float)avg / 216.0f;
+        float avg_pct = 100.0f * (float)avg / (float)budget_cyc;
+        printf("  %s : avg=%6lu peak=%6lu (%6.1f us, %4.1f%%)\n",
+               k_cases[c].label,
+               (unsigned long)avg,
+               (unsigned long)peak,
+               (double)avg_us,
+               (double)avg_pct);
+    }
+    printf("=====================================================================\n\n");
+}
+
 static void toggle_monitor(void)
 {
     g_monitor_on = !g_monitor_on;
@@ -450,6 +526,8 @@ void app_pitch_init(void)
     }
 
     pitch_engine_init(&g_pitch, (float)AUDIO_FS);
+    run_pitch_benchmark();
+    pitch_engine_init(&g_pitch, (float)AUDIO_FS);
     pitch_ui_state_t st = make_ui_state();
     if (!pitch_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_pitch, &st)) {
         printf("WARNING: LCD init failed, continuing with UART-only control.\n");
@@ -531,10 +609,12 @@ void app_pitch_loop(void)
     static uint32_t last_btn_tick = 0;
     static uint32_t last_ui_tick = 0;
     static uint32_t last_stat_tick = 0;
+    uint8_t audio_serviced = 0U;
 
     buf_state_t state = g_tx_state;
     if (state != BUF_NONE) {
         g_tx_state = BUF_NONE;
+        audio_serviced = 1U;
 
         uint16_t *out_stereo = (state == BUF_HALF)
                                    ? &g_play_buf[0]
@@ -588,8 +668,8 @@ void app_pitch_loop(void)
     }
     prev_btn = btn;
 
-    /* Refresh LCD & poll touchscreen at ~15 Hz */
-    if (g_tx_state == BUF_NONE && (now - last_ui_tick >= 65U)) {
+    /* Refresh LCD & poll touchscreen right after servicing an audio block */
+    if (audio_serviced && g_tx_state == BUF_NONE && (now - last_ui_tick >= 65U)) {
         last_ui_tick = now;
         pitch_ui_evt_t evt = pitch_ui_poll_touch(now);
         if (evt != PITCH_UI_EVT_NONE) {

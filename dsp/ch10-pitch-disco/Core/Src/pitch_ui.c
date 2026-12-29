@@ -122,6 +122,22 @@ static inline const pitch_pal_t *get_pal(fb_theme_t theme)
     return (theme == FB_THEME_LIGHT) ? &k_pal_light : &k_pal_dark;
 }
 
+static void ui_fill_rect(uint32_t *fb, uint16_t x, uint16_t y,
+                         uint16_t w, uint16_t h, uint32_t col)
+{
+    if (x >= FB_UI_W || y >= FB_UI_H || w == 0U || h == 0U) return;
+    if ((uint32_t)x + w > FB_UI_W) w = (uint16_t)(FB_UI_W - x);
+    if ((uint32_t)y + h > FB_UI_H) h = (uint16_t)(FB_UI_H - y);
+#ifndef HOST_SIM
+    if ((uint32_t)w * (uint32_t)h >= 256U) {
+        BSP_LCD_SetTextColor(col);
+        BSP_LCD_FillRect(x, y, w, h);
+        return;
+    }
+#endif
+    fb_fill_rect(fb, x, y, w, h, col);
+}
+
 static int32_t choose_midi_lo(const pitch_engine_t *eng)
 {
     float sum = 0.0f;
@@ -169,21 +185,21 @@ static void draw_topbar(const pitch_ui_state_t *st)
     const pitch_pal_t *p = get_pal(st->theme);
     uint32_t *fb = g_ui.fb;
 
-    fb_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
+    ui_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
     fb_hline(fb, 0, 44, FB_UI_W, p->border);
 
     fb_draw_text(fb, 14, 12, "Ch10: Realtime Pitch & Auto-Tune", &Font20, p->text, p->topbar);
 
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
-    fb_fill_rect(fb, 474, 8, 96, 28, in_col);
+    ui_fill_rect(fb, 474, 8, 96, 28, in_col);
     fb_draw_text(fb, 482, 14, st->active_linein ? "IN:LINE" : "IN: MIC", &Font16, p->pill_text, in_col);
 
     uint32_t alg_col = st->use_wsola ? p->pill_on : p->pill_warn;
-    fb_fill_rect(fb, 578, 8, 92, 28, alg_col);
+    ui_fill_rect(fb, 578, 8, 92, 28, alg_col);
     fb_draw_text(fb, 591, 14, st->use_wsola ? "WSOLA " : " OLA  ", &Font16, p->pill_text, alg_col);
 
     uint32_t fr_col = st->frozen ? p->pill_off : p->pill_on;
-    fb_fill_rect(fb, 678, 8, 108, 28, fr_col);
+    ui_fill_rect(fb, 678, 8, 108, 28, fr_col);
     fb_draw_text(fb, 688, 14, st->frozen ? " FROZEN " : "  LIVE  ", &Font16, p->pill_text, fr_col);
 }
 
@@ -193,7 +209,7 @@ static void draw_readout_strip(const pitch_engine_t *eng, const pitch_ui_state_t
     uint32_t *fb = g_ui.fb;
     char buf[48];
 
-    fb_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
+    ui_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
     fb_draw_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->border);
 
     if (eng->has_pitch) {
@@ -240,10 +256,10 @@ static void draw_panel_chrome(const pitch_ui_state_t *st, int32_t midi_lo)
     char buf[16];
 
     /* Clear margins around both panels */
-    fb_fill_rect(fb, 0, 96, FB_UI_W, TRAJ_Y0 - 96U, p->bg);
-    fb_fill_rect(fb, 0, TRAJ_Y0, TRAJ_X0, TRAJ_H + 28U, p->bg);
-    fb_fill_rect(fb, TRAJ_X1 + 1U, TRAJ_Y0, YIN_X0 - (TRAJ_X1 + 1U), TRAJ_H + 28U, p->bg);
-    fb_fill_rect(fb, 0, TRAJ_Y1 + 1U, FB_UI_W, BTN_Y0 - (TRAJ_Y1 + 1U), p->bg);
+    ui_fill_rect(fb, 0, 96, FB_UI_W, TRAJ_Y0 - 96U, p->bg);
+    ui_fill_rect(fb, 0, TRAJ_Y0, TRAJ_X0, TRAJ_H + 28U, p->bg);
+    ui_fill_rect(fb, TRAJ_X1 + 1U, TRAJ_Y0, YIN_X0 - (TRAJ_X1 + 1U), TRAJ_H + 28U, p->bg);
+    ui_fill_rect(fb, 0, TRAJ_Y1 + 1U, FB_UI_W, BTN_Y0 - (TRAJ_Y1 + 1U), p->bg);
 
     /* Panel headers */
     fb_draw_text(fb, TRAJ_X0, 100, "Pitch Trajectory f0(t)", &Font12, p->text, p->bg);
@@ -295,7 +311,7 @@ static void draw_plots(const pitch_engine_t *eng, const pitch_ui_state_t *st, in
     uint32_t *fb = g_ui.fb;
 
     /* ---------- 1. Left panel: Pitch trajectory ---------- */
-    fb_fill_rect(fb, TRAJ_X0 + 1U, TRAJ_Y0 + 1U, TRAJ_W - 2U, TRAJ_H - 2U, p->card);
+    ui_fill_rect(fb, TRAJ_X0 + 1U, TRAJ_Y0 + 1U, TRAJ_W - 2U, TRAJ_H - 2U, p->card);
 
     /* Horizontal 12-TET semitone grid */
     for (int32_t m = midi_lo + 1; m < midi_lo + (int32_t)TRAJ_SPAN_SEMI; m++) {
@@ -364,7 +380,7 @@ static void draw_plots(const pitch_engine_t *eng, const pitch_ui_state_t *st, in
     fb_draw_rect(fb, TRAJ_X0, TRAJ_Y0, TRAJ_W, TRAJ_H, p->border);
 
     /* ---------- 2. Right panel: YIN CMNDF d'(tau) ---------- */
-    fb_fill_rect(fb, YIN_X0 + 1U, YIN_Y0 + 1U, YIN_W - 2U, YIN_H - 2U, p->card);
+    ui_fill_rect(fb, YIN_X0 + 1U, YIN_Y0 + 1U, YIN_W - 2U, YIN_H - 2U, p->card);
 
     /* Horizontal reference lines at 0.5 and 1.0 */
     fb_hline(fb, YIN_X0 + 1U, cmndf_to_y(0.5f), YIN_W - 2U, p->grid);
@@ -426,7 +442,7 @@ static void draw_buttons(const pitch_ui_state_t *st)
         if (i == 3U && st->use_wsola) { bg = p->pill_on; fg = p->pill_text; }
         if (i == 4U && st->frozen) { bg = p->pill_off; fg = p->pill_text; }
 
-        fb_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        ui_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
         fb_draw_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
 
         uint16_t len = (uint16_t)strlen(labels[i]);
@@ -461,7 +477,7 @@ void pitch_ui_redraw_all(const pitch_engine_t *eng, const pitch_ui_state_t *st)
 
     const pitch_pal_t *p = get_pal(st->theme);
     int32_t midi_lo = choose_midi_lo(eng);
-    fb_clear(g_ui.fb, p->bg);
+    ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, FB_UI_H, p->bg);
     draw_topbar(st);
     draw_readout_strip(eng, st);
     draw_panel_chrome(st, midi_lo);

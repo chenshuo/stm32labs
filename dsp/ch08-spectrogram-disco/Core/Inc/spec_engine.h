@@ -37,6 +37,9 @@ typedef struct {
     float           fft_out[SPEC_MAX_FFT];
     float           mag_db[SPEC_MAX_BINS];
     uint32_t        last_stft_cycles;
+    uint32_t        last_mag_cycles;
+    uint32_t        last_dn_cycles;
+    uint32_t        last_hop_cycles;
 
     /* 8B: 512-pt 50%-overlap sqrt-Hann WOLA spectral subtraction denoiser */
     uint8_t         denoise_en;

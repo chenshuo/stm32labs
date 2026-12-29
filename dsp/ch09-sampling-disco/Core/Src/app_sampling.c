@@ -434,6 +434,84 @@ static void print_status(void)
     }
 }
 
+static void fill_samp_bench_block(float *buf, float *phase, uint32_t *seed)
+{
+    const float dp = 2.0f * 3.14159265358979323846f * 1000.0f / SAMP_AUDIO_FS;
+    float p = *phase;
+    uint32_t s = *seed;
+    for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
+        s = s * 1664525U + 1013904223U;
+        float noise = ((float)(int32_t)(s >> 8) / 8388608.0f) * 0.02f;
+        buf[i] = 0.5f * sinf(p) + noise;
+        p += dp;
+        if (p >= 2.0f * 3.14159265358979323846f) {
+            p -= 2.0f * 3.14159265358979323846f;
+        }
+    }
+    *phase = p;
+    *seed = s;
+}
+
+static void run_samp_benchmark(void)
+{
+    const uint32_t budget_cyc = 1152000U; /* 256 / 48000 s @ 216 MHz */
+    float phase = 0.0f;
+    uint32_t seed = 0x12345678U;
+
+    printf("\n=== Chapter 9 Sampling/Aliasing/Quantization Benchmark (@ 216 MHz, -O2, DTCM) ===\n");
+    printf("fs=48000 Hz, B=256 (5.33 ms = %lu cyc/blk), 4-bit, 8-blk avg\n",
+           (unsigned long)budget_cyc);
+
+    samp_engine_set_bits(&g_samp, 4U);
+    for (uint32_t m = 0; m < SAMP_MODE_COUNT; m++) {
+        samp_engine_set_mode(&g_samp, (samp_mode_t)m);
+        for (uint32_t b = 0; b < 4U; b++) {
+            fill_samp_bench_block(g_in_buf, &phase, &seed);
+            samp_engine_process_audio(&g_samp, g_in_buf, g_out_buf);
+        }
+        uint64_t sum = 0ULL;
+        for (uint32_t b = 0; b < 8U; b++) {
+            fill_samp_bench_block(g_in_buf, &phase, &seed);
+            __disable_irq();
+            uint32_t t0 = DWT->CYCCNT;
+            samp_engine_process_audio(&g_samp, g_in_buf, g_out_buf);
+            sum += (DWT->CYCCNT - t0);
+            __enable_irq();
+        }
+        uint32_t avg = (uint32_t)(sum / 8ULL);
+        float avg_us = (float)avg / 216.0f;
+        float pct = 100.0f * (float)avg / (float)budget_cyc;
+        printf("  Mode %lu %-7s : %6lu cyc (%6.1f us, %4.1f%%)\n",
+               (unsigned long)m,
+               k_samp_mode_short[m],
+               (unsigned long)avg,
+               (double)avg_us,
+               (double)pct);
+    }
+
+    /* Display FFT helpers (audio_ring already filled by 12 NSHAPE blocks above) */
+    samp_engine_analyze_audio(&g_samp); /* warm-up */
+    __disable_irq();
+    uint32_t t0 = DWT->CYCCNT;
+    samp_engine_analyze_audio(&g_samp);
+    uint32_t fft1024_cyc = DWT->CYCCNT - t0;
+    __enable_irq();
+
+    samp_engine_set_mode(&g_samp, SAMP_MODE_ALIAS);
+    samp_engine_analyze_alias(&g_samp, NULL); /* warm-up */
+    __disable_irq();
+    t0 = DWT->CYCCNT;
+    samp_engine_analyze_alias(&g_samp, NULL);
+    uint32_t fft512_cyc = DWT->CYCCNT - t0;
+    __enable_irq();
+
+    printf("  Display FFT 512-pt  (9A @  8 kHz) : %6lu cyc (%6.1f us)\n",
+           (unsigned long)fft512_cyc, (double)((float)fft512_cyc / 216.0f));
+    printf("  Display FFT 1024-pt (9B @ 48 kHz) : %6lu cyc (%6.1f us)\n",
+           (unsigned long)fft1024_cyc, (double)((float)fft1024_cyc / 216.0f));
+    printf("=================================================================================\n\n");
+}
+
 static void handle_ui_event(samp_ui_evt_t evt)
 {
     switch (evt) {
@@ -621,6 +699,8 @@ void app_sampling_init(void)
     if (BSP_SDRAM_Init() != SDRAM_OK) Error_Handler();
 
     samp_engine_init(&g_samp);
+    run_samp_benchmark();
+    samp_engine_init(&g_samp);
     hw_dac_adc_init();
 
     /* Initial display frame before starting audio */
@@ -682,10 +762,14 @@ void app_sampling_init(void)
 
 void app_sampling_loop(void)
 {
+    static uint8_t ui_draw_pending = 0U;
+    uint8_t audio_serviced = 0U;
+
     /* 1. Highest priority: service 48 kHz audio DMA ping-pong blocks */
     buf_state_t state = g_tx_state;
     if (state != BUF_NONE) {
         g_tx_state = BUF_NONE;
+        audio_serviced = 1U;
 
         uint16_t *out_stereo = (state == BUF_HALF)
                                    ? &g_play_buf[0]
@@ -740,38 +824,42 @@ void app_sampling_loop(void)
     }
     g_btn_prev = btn;
 
-    /* 3. Touchscreen polling + 15 Hz FFT/UI refresh */
-    if (g_lcd_ok && g_tx_state == BUF_NONE) {
-        samp_ui_evt_t evt = samp_ui_poll_touch(now);
-        if (evt != SAMP_UI_EVT_NONE) {
-            handle_ui_event(evt);
-        }
-    }
-
-    if (g_tx_state == BUF_NONE && (now - g_last_ui_ms >= UI_REFRESH_MS)) {
-        float dt = (float)(now - g_last_ui_ms) * 0.001f;
-        g_last_ui_ms = now;
-
-        if (!g_frozen) {
-            if (g_samp.mode == SAMP_MODE_ALIAS) {
-                if (g_samp.auto_sweep) {
-                    samp_engine_step_sweep(&g_samp, dt);
-                    dac_update_phase_inc(g_samp.dac_freq_hz);
-                }
-                /* Snapshot contiguous 512-sample ADC1 ring buffer */
-                uint32_t wr = g_adc_wr;
-                for (uint32_t i = 0; i < SAMP_ALIAS_FFT_N; i++) {
-                    g_adc_snap[i] = g_adc_ring[(wr + i) & (SAMP_ALIAS_FFT_N - 1U)];
-                }
-                samp_engine_analyze_alias(&g_samp, g_adc_snap);
-            } else {
-                samp_engine_analyze_audio(&g_samp);
+    /* 3. Split touch + FFT analysis and LCD redraw across post-audio-block windows */
+    if (audio_serviced && g_tx_state == BUF_NONE) {
+        if (ui_draw_pending) {
+            ui_draw_pending = 0U;
+            if (g_lcd_ok) {
+                samp_ui_state_t st = make_ui_state();
+                samp_ui_update(&g_samp, &st);
             }
-        }
+        } else if (now - g_last_ui_ms >= UI_REFRESH_MS) {
+            float dt = (float)(now - g_last_ui_ms) * 0.001f;
+            g_last_ui_ms = now;
 
-        if (g_lcd_ok) {
-            samp_ui_state_t st = make_ui_state();
-            samp_ui_update(&g_samp, &st);
+            if (g_lcd_ok) {
+                samp_ui_evt_t evt = samp_ui_poll_touch(now);
+                if (evt != SAMP_UI_EVT_NONE) {
+                    handle_ui_event(evt);
+                }
+            }
+
+            if (!g_frozen) {
+                if (g_samp.mode == SAMP_MODE_ALIAS) {
+                    if (g_samp.auto_sweep) {
+                        samp_engine_step_sweep(&g_samp, dt);
+                        dac_update_phase_inc(g_samp.dac_freq_hz);
+                    }
+                    /* Snapshot contiguous 512-sample ADC1 ring buffer */
+                    uint32_t wr = g_adc_wr;
+                    for (uint32_t i = 0; i < SAMP_ALIAS_FFT_N; i++) {
+                        g_adc_snap[i] = g_adc_ring[(wr + i) & (SAMP_ALIAS_FFT_N - 1U)];
+                    }
+                    samp_engine_analyze_alias(&g_samp, g_adc_snap);
+                } else {
+                    samp_engine_analyze_audio(&g_samp);
+                }
+            }
+            ui_draw_pending = 1U;
         }
     }
 

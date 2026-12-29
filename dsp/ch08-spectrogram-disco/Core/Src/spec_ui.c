@@ -87,6 +87,14 @@ static const theme_pal_t k_pal_light = {
     .wf_bg     = 0xFFFFFFFFU
 };
 
+#ifndef HOST_SIM
+typedef enum {
+    WF_DMA_IDLE = 0,
+    WF_DMA_PASS1,
+    WF_DMA_PASS2
+} wf_dma_state_t;
+#endif
+
 static struct {
     uint32_t       *fb;
     uint8_t         ready;
@@ -95,7 +103,57 @@ static struct {
     uint32_t        lut_dark[256];
     uint32_t        lut_light[256];
     spec_ui_state_t prev;
+#ifndef HOST_SIM
+    wf_dma_state_t  dma_state;
+    uint32_t        dma_t0;
+    uint32_t        last_dma2d_cycles;
+    uint32_t        last_col_cpu_cycles;
+    uint32_t        pending_col[PLOT_H];
+#endif
 } g_ui;
+
+#ifndef HOST_SIM
+static void dma2d_wait_idle(void)
+{
+    while ((DMA2D->CR & DMA2D_CR_START) != 0U) {
+    }
+    DMA2D->IFCR = DMA2D_IFCR_CTCIF | DMA2D_IFCR_CTEIF | DMA2D_IFCR_CCEIF;
+}
+
+static void dma2d_start_m2m(uint32_t src_addr, uint32_t dst_addr,
+                            uint32_t width, uint32_t height,
+                            uint32_t src_offset, uint32_t dst_offset)
+{
+    DMA2D->IFCR    = DMA2D_IFCR_CTCIF | DMA2D_IFCR_CTEIF | DMA2D_IFCR_CCEIF;
+    DMA2D->CR      = DMA2D_M2M;
+    DMA2D->FGPFCCR = DMA2D_INPUT_ARGB8888;
+    DMA2D->OPFCCR  = DMA2D_OUTPUT_ARGB8888;
+    DMA2D->FGOR    = src_offset;
+    DMA2D->OOR     = dst_offset;
+    DMA2D->FGMAR   = src_addr;
+    DMA2D->OMAR    = dst_addr;
+    DMA2D->NLR     = (width << DMA2D_NLR_PL_Pos) | height;
+    DMA2D->CR     |= DMA2D_CR_START;
+}
+#endif
+
+static void ui_fill_rect(uint32_t *fb, uint16_t x, uint16_t y,
+                         uint16_t w, uint16_t h, uint32_t col)
+{
+    if (x >= SPEC_UI_W || y >= SPEC_UI_H || w == 0U || h == 0U) return;
+    if ((uint32_t)x + w > SPEC_UI_W) w = (uint16_t)(SPEC_UI_W - x);
+    if ((uint32_t)y + h > SPEC_UI_H) h = (uint16_t)(SPEC_UI_H - y);
+#ifndef HOST_SIM
+    if ((uint32_t)w * (uint32_t)h >= 256U) {
+        dma2d_wait_idle();
+        g_ui.dma_state = WF_DMA_IDLE;
+        BSP_LCD_SetTextColor(col);
+        BSP_LCD_FillRect(x, y, w, h);
+        return;
+    }
+#endif
+    fb_fill_rect(fb, x, y, w, h, col);
+}
 
 /* Drawing primitives provided by shared dsp/common/fb_draw.h */
 
@@ -156,25 +214,25 @@ static void draw_topbar(const spec_ui_state_t *st)
     uint32_t *fb = g_ui.fb;
     char buf[40];
 
-    fb_fill_rect(fb, 0, 0, SPEC_UI_W, 44, p->topbar);
+    ui_fill_rect(fb, 0, 0, SPEC_UI_W, 44, p->topbar);
     fb_hline(fb, 0, 44, SPEC_UI_W, p->border);
 
     fb_draw_text(fb, 14, 12, "Ch8: STFT Spectrogram & Denoiser", &Font20, p->text, p->topbar);
 
     /* Input badge */
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
-    fb_fill_rect(fb, 474, 8, 96, 28, in_col);
+    ui_fill_rect(fb, 474, 8, 96, 28, in_col);
     fb_draw_text(fb, 482, 14, st->active_linein ? "IN:LINE" : "IN: MIC", &Font16, p->pill_text, in_col);
 
     /* Denoise status badge */
     uint32_t dn_col = st->noise_learning ? p->pill_warn : (st->denoise_en ? p->pill_on : p->pill_idle);
     const char *dn_lbl = st->noise_learning ? "LEARN " : (st->denoise_en ? "DN:ON " : "DN:OFF");
-    fb_fill_rect(fb, 578, 8, 92, 28, dn_col);
+    ui_fill_rect(fb, 578, 8, 92, 28, dn_col);
     fb_draw_text(fb, 590, 14, dn_lbl, &Font16, p->pill_text, dn_col);
 
     /* Freeze badge */
     uint32_t fr_col = st->frozen ? p->pill_off : p->pill_on;
-    fb_fill_rect(fb, 678, 8, 108, 28, fr_col);
+    ui_fill_rect(fb, 678, 8, 108, 28, fr_col);
     snprintf(buf, sizeof(buf), "%s", st->frozen ? " FROZEN " : "  LIVE  ");
     fb_draw_text(fb, 686, 14, buf, &Font16, p->pill_text, fr_col);
 }
@@ -188,9 +246,9 @@ static void draw_axes_and_colorbar(const spec_ui_state_t *st, float fs)
     char buf[16];
 
     /* Clear left Y-axis margin & bottom X-axis margin & right colorbar margin */
-    fb_fill_rect(fb, 0, 46, PLOT_X0 - 1U, PLOT_Y1 - 46U + 24U, p->bg);
-    fb_fill_rect(fb, 0, PLOT_Y1 + 1U, SPEC_UI_W, BTN_Y0 - (PLOT_Y1 + 1U), p->bg);
-    fb_fill_rect(fb, PLOT_X1 + 1U, 46, SPEC_UI_W - (PLOT_X1 + 1U), PLOT_Y1 - 46U + 10U, p->bg);
+    ui_fill_rect(fb, 0, 46, PLOT_X0 - 1U, PLOT_Y1 - 46U + 24U, p->bg);
+    ui_fill_rect(fb, 0, PLOT_Y1 + 1U, SPEC_UI_W, BTN_Y0 - (PLOT_Y1 + 1U), p->bg);
+    ui_fill_rect(fb, PLOT_X1 + 1U, 46, SPEC_UI_W - (PLOT_X1 + 1U), PLOT_Y1 - 46U + 10U, p->bg);
 
     /* Y-axis frequency labels */
     if (st->log_scale) {
@@ -260,7 +318,7 @@ static void draw_buttons(const spec_ui_state_t *st)
         if (i == 3U && st->noise_learning) { bg = p->pill_warn; fg = p->pill_text; }
         if (i == 4U && st->frozen) { bg = p->pill_off; fg = p->pill_text; }
 
-        fb_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        ui_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
         fb_draw_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
         uint16_t len = (uint16_t)strlen(labels[i]);
         uint16_t tx = (uint16_t)(bx + (BTN_W - len * Font16.Width) / 2U);
@@ -268,45 +326,58 @@ static void draw_buttons(const spec_ui_state_t *st)
     }
 }
 
-/* ---------- Waterfall scrolling (DMA2D on STM32, memmove on HOST_SIM) ---------- */
+/* ---------- Waterfall column rendering & scrolling ---------- */
 
-static void scroll_waterfall_left(void)
+static void render_column_pixels(const spec_engine_t *eng,
+                                 const spec_ui_state_t *st,
+                                 uint32_t out_col[PLOT_H])
 {
-    const uint32_t copy_w = PLOT_W - COL_STEP_PX;
+    const uint32_t *lut = (st->theme == SPEC_THEME_LIGHT) ? g_ui.lut_light : g_ui.lut_dark;
+    const uint32_t n_bins = eng->fft_size / 2U;
+    const float f_nyq = eng->fs * 0.5f;
+    const float bin_hz = eng->fs / (float)eng->fft_size;
+    const float db_span = SPEC_MAX_DB - SPEC_MIN_DB;
+    const float log_step = st->log_scale ? powf(LOG_F_MIN / f_nyq, 1.0f / (float)PLOT_H) : 1.0f;
+    const float lin_step = f_nyq / (float)PLOT_H;
+    float f_hi = f_nyq;
 
-#ifndef HOST_SIM
-    static DMA2D_HandleTypeDef hdma2d;
-    hdma2d.Instance = DMA2D;
-    hdma2d.Init.Mode = DMA2D_M2M;
-    hdma2d.Init.ColorMode = DMA2D_OUTPUT_ARGB8888;
-    hdma2d.LayerCfg[1].InputColorMode = DMA2D_INPUT_ARGB8888;
-    hdma2d.LayerCfg[1].AlphaMode = DMA2D_NO_MODIF_ALPHA;
-    hdma2d.LayerCfg[1].InputAlpha = 0xFF;
+    for (uint16_t dy = 0; dy < PLOT_H; dy++) {
+        /* dy = 0 is top (Nyquist), dy = PLOT_H - 1 is bottom (0 Hz or LOG_F_MIN) */
+        float f_lo;
+        if (st->log_scale) {
+            f_lo = (dy + 1U == PLOT_H) ? LOG_F_MIN : (f_hi * log_step);
+        } else {
+            f_lo = (dy + 1U == PLOT_H) ? 0.0f : (f_hi - lin_step);
+        }
 
-    /* Pass 1: Copy [PLOT_X0 + COL_STEP_PX .. PLOT_X1) -> off-screen SDRAM scratch */
-    uint32_t src_addr = (uint32_t)&g_ui.fb[(uint32_t)PLOT_Y0 * SPEC_UI_W + PLOT_X0 + COL_STEP_PX];
-    uint32_t dst_addr = (uint32_t)&g_ui.fb[(uint32_t)PLOT_Y0 * SPEC_UI_W + PLOT_X0];
+        int32_t k0 = (int32_t)floorf(f_lo / bin_hz);
+        int32_t k1 = (int32_t)ceilf(f_hi / bin_hz);
+        f_hi = f_lo;
 
-    hdma2d.Init.OutputOffset = 0;
-    hdma2d.LayerCfg[1].InputOffset = SPEC_UI_W - copy_w;
-    HAL_DMA2D_Init(&hdma2d);
-    HAL_DMA2D_ConfigLayer(&hdma2d, 1);
-    HAL_DMA2D_Start(&hdma2d, src_addr, WF_SCRATCH_ADDR, copy_w, PLOT_H);
-    HAL_DMA2D_PollForTransfer(&hdma2d, 20);
+        if (k0 < 0) k0 = 0;
+        if (k1 > (int32_t)n_bins) k1 = (int32_t)n_bins;
+        if (k1 < k0) k1 = k0;
 
-    /* Pass 2: Copy scratch -> [PLOT_X0 .. PLOT_X1 - COL_STEP_PX) */
-    hdma2d.Init.OutputOffset = SPEC_UI_W - copy_w;
-    hdma2d.LayerCfg[1].InputOffset = 0;
-    HAL_DMA2D_Init(&hdma2d);
-    HAL_DMA2D_ConfigLayer(&hdma2d, 1);
-    HAL_DMA2D_Start(&hdma2d, WF_SCRATCH_ADDR, dst_addr, copy_w, PLOT_H);
-    HAL_DMA2D_PollForTransfer(&hdma2d, 20);
-#else
-    for (uint16_t row = 0; row < PLOT_H; row++) {
-        uint32_t *line = &g_ui.fb[(uint32_t)(PLOT_Y0 + row) * SPEC_UI_W + PLOT_X0];
-        memmove(line, line + COL_STEP_PX, copy_w * sizeof(uint32_t));
+        float best_db = SPEC_MIN_DB;
+        for (int32_t k = k0; k <= k1; k++) {
+            if (eng->mag_db[k] > best_db) best_db = eng->mag_db[k];
+        }
+
+        float norm = (best_db - SPEC_MIN_DB) / db_span;
+        if (norm < 0.0f) norm = 0.0f;
+        if (norm > 1.0f) norm = 1.0f;
+        out_col[dy] = lut[(uint32_t)(norm * 255.0f + 0.5f)];
     }
-#endif
+}
+
+static void stamp_column(const uint32_t col_buf[PLOT_H])
+{
+    const uint16_t x_col = PLOT_X1 - COL_STEP_PX;
+    for (uint16_t dy = 0; dy < PLOT_H; dy++) {
+        uint32_t *dst = &g_ui.fb[(uint32_t)(PLOT_Y0 + dy) * SPEC_UI_W + x_col];
+        dst[0] = col_buf[dy];
+        dst[1] = col_buf[dy];
+    }
 }
 
 /* ---------- Public API ---------- */
@@ -338,7 +409,7 @@ void spec_ui_clear_waterfall(const spec_ui_state_t *st)
 {
     if (!g_ui.ready) return;
     const theme_pal_t *p = get_pal(st->theme);
-    fb_fill_rect(g_ui.fb, PLOT_X0, PLOT_Y0, PLOT_W, PLOT_H, p->wf_bg);
+    ui_fill_rect(g_ui.fb, PLOT_X0, PLOT_Y0, PLOT_W, PLOT_H, p->wf_bg);
 }
 
 void spec_ui_redraw_chrome(const spec_ui_state_t *st, float fs)
@@ -346,8 +417,8 @@ void spec_ui_redraw_chrome(const spec_ui_state_t *st, float fs)
     if (!g_ui.ready) return;
     const theme_pal_t *p = get_pal(st->theme);
     /* Clear top & bottom margins without erasing waterfall contents */
-    fb_fill_rect(g_ui.fb, 0, 45, SPEC_UI_W, PLOT_Y0 - 46U, p->bg);
-    fb_fill_rect(g_ui.fb, 0, BTN_Y0 - 6U, SPEC_UI_W, SPEC_UI_H - (BTN_Y0 - 6U), p->bg);
+    ui_fill_rect(g_ui.fb, 0, 45, SPEC_UI_W, PLOT_Y0 - 46U, p->bg);
+    ui_fill_rect(g_ui.fb, 0, BTN_Y0 - 6U, SPEC_UI_W, SPEC_UI_H - (BTN_Y0 - 6U), p->bg);
     draw_topbar(st);
     draw_axes_and_colorbar(st, fs);
     draw_buttons(st);
@@ -380,51 +451,128 @@ void spec_ui_push_column(const spec_engine_t *eng, const spec_ui_state_t *st)
 {
     if (!g_ui.ready || st->frozen) return;
 
-    const uint32_t *lut = (st->theme == SPEC_THEME_LIGHT) ? g_ui.lut_light : g_ui.lut_dark;
-    const uint32_t n_bins = eng->fft_size / 2U;
-    const float f_nyq = eng->fs * 0.5f;
-    const float bin_hz = eng->fs / (float)eng->fft_size;
-    const float db_span = SPEC_MAX_DB - SPEC_MIN_DB;
+#ifndef HOST_SIM
+    if (g_ui.dma_state != WF_DMA_IDLE) return;
 
-    scroll_waterfall_left();
+    uint32_t t0 = DWT->CYCCNT;
+    render_column_pixels(eng, st, g_ui.pending_col);
+    g_ui.last_col_cpu_cycles = DWT->CYCCNT - t0;
 
-    const uint16_t x_col = PLOT_X1 - COL_STEP_PX;
-    for (uint16_t dy = 0; dy < PLOT_H; dy++) {
-        /* dy = 0 is top (Nyquist), dy = PLOT_H - 1 is bottom (0 Hz or LOG_F_MIN) */
-        float frac_hi = 1.0f - (float)dy / (float)PLOT_H;
-        float frac_lo = 1.0f - (float)(dy + 1U) / (float)PLOT_H;
-        float f_lo, f_hi;
-        if (st->log_scale) {
-            f_lo = LOG_F_MIN * powf(f_nyq / LOG_F_MIN, frac_lo);
-            f_hi = LOG_F_MIN * powf(f_nyq / LOG_F_MIN, frac_hi);
-        } else {
-            f_lo = frac_lo * f_nyq;
-            f_hi = frac_hi * f_nyq;
-        }
-
-        int32_t k0 = (int32_t)floorf(f_lo / bin_hz);
-        int32_t k1 = (int32_t)ceilf(f_hi / bin_hz);
-        if (k0 < 0) k0 = 0;
-        if (k1 > (int32_t)n_bins) k1 = (int32_t)n_bins;
-        if (k1 < k0) k1 = k0;
-
-        float best_db = SPEC_MIN_DB;
-        for (int32_t k = k0; k <= k1; k++) {
-            if (eng->mag_db[k] > best_db) best_db = eng->mag_db[k];
-        }
-
-        float norm = (best_db - SPEC_MIN_DB) / db_span;
-        if (norm < 0.0f) norm = 0.0f;
-        if (norm > 1.0f) norm = 1.0f;
-        uint32_t col = lut[(uint32_t)(norm * 255.0f + 0.5f)];
-
-        uint32_t *dst = &g_ui.fb[(uint32_t)(PLOT_Y0 + dy) * SPEC_UI_W + x_col];
-        dst[0] = col;
-        dst[1] = col;
+    /* Pass 1 (non-blocking): Copy [PLOT_X0 + COL_STEP_PX .. PLOT_X1) -> SDRAM scratch */
+    const uint32_t copy_w = PLOT_W - COL_STEP_PX;
+    uint32_t src_addr = (uint32_t)&g_ui.fb[(uint32_t)PLOT_Y0 * SPEC_UI_W + PLOT_X0 + COL_STEP_PX];
+    g_ui.dma_t0 = DWT->CYCCNT;
+    dma2d_start_m2m(src_addr, WF_SCRATCH_ADDR, copy_w, PLOT_H, SPEC_UI_W - copy_w, 0U);
+    g_ui.dma_state = WF_DMA_PASS1;
+#else
+    const uint32_t copy_w = PLOT_W - COL_STEP_PX;
+    for (uint16_t row = 0; row < PLOT_H; row++) {
+        uint32_t *line = &g_ui.fb[(uint32_t)(PLOT_Y0 + row) * SPEC_UI_W + PLOT_X0];
+        memmove(line, line + COL_STEP_PX, copy_w * sizeof(uint32_t));
     }
+    uint32_t col_buf[PLOT_H];
+    render_column_pixels(eng, st, col_buf);
+    stamp_column(col_buf);
+#endif
 }
 
 #ifndef HOST_SIM
+void spec_ui_service_dma(void)
+{
+    if (g_ui.dma_state == WF_DMA_IDLE) return;
+    if ((DMA2D->CR & DMA2D_CR_START) != 0U) return;
+
+    if (g_ui.dma_state == WF_DMA_PASS1) {
+        /* Pass 2 (non-blocking): Copy scratch -> [PLOT_X0 .. PLOT_X1 - COL_STEP_PX) */
+        const uint32_t copy_w = PLOT_W - COL_STEP_PX;
+        uint32_t dst_addr = (uint32_t)&g_ui.fb[(uint32_t)PLOT_Y0 * SPEC_UI_W + PLOT_X0];
+        dma2d_start_m2m(WF_SCRATCH_ADDR, dst_addr, copy_w, PLOT_H, 0U, SPEC_UI_W - copy_w);
+        g_ui.dma_state = WF_DMA_PASS2;
+    } else {
+        DMA2D->IFCR = DMA2D_IFCR_CTCIF | DMA2D_IFCR_CTEIF | DMA2D_IFCR_CCEIF;
+        stamp_column(g_ui.pending_col);
+        g_ui.last_dma2d_cycles = DWT->CYCCNT - g_ui.dma_t0;
+        g_ui.dma_state = WF_DMA_IDLE;
+    }
+}
+
+uint8_t spec_ui_is_scrolling(void)
+{
+    return (g_ui.dma_state != WF_DMA_IDLE) ? 1U : 0U;
+}
+
+uint32_t spec_ui_last_dma2d_cycles(void)
+{
+    return g_ui.last_dma2d_cycles;
+}
+
+uint32_t spec_ui_last_col_cpu_cycles(void)
+{
+    return g_ui.last_col_cpu_cycles;
+}
+
+void spec_ui_bench_scroll(const spec_engine_t *eng,
+                          uint32_t *out_dma2d_cyc,
+                          uint32_t *out_col_lin_cyc,
+                          uint32_t *out_col_log_cyc)
+{
+    if (!g_ui.ready) {
+        if (out_dma2d_cyc)   *out_dma2d_cyc = 0U;
+        if (out_col_lin_cyc) *out_col_lin_cyc = 0U;
+        if (out_col_log_cyc) *out_col_log_cyc = 0U;
+        return;
+    }
+
+    const uint32_t copy_w = PLOT_W - COL_STEP_PX;
+    uint32_t src_addr = (uint32_t)&g_ui.fb[(uint32_t)PLOT_Y0 * SPEC_UI_W + PLOT_X0 + COL_STEP_PX];
+    uint32_t dst_addr = (uint32_t)&g_ui.fb[(uint32_t)PLOT_Y0 * SPEC_UI_W + PLOT_X0];
+
+    dma2d_wait_idle();
+    g_ui.dma_state = WF_DMA_IDLE;
+
+    /* Benchmark Linear & Log column CPU rendering (340 px) */
+    spec_ui_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.theme = SPEC_THEME_DARK;
+    st.fft_size = eng->fft_size;
+
+    st.log_scale = 0U;
+    render_column_pixels(eng, &st, g_ui.pending_col); /* warm-up */
+    __disable_irq();
+    uint32_t t0 = DWT->CYCCNT;
+    render_column_pixels(eng, &st, g_ui.pending_col);
+    uint32_t lin_cyc = DWT->CYCCNT - t0;
+    __enable_irq();
+
+    st.log_scale = 1U;
+    render_column_pixels(eng, &st, g_ui.pending_col); /* warm-up */
+    __disable_irq();
+    t0 = DWT->CYCCNT;
+    render_column_pixels(eng, &st, g_ui.pending_col);
+    uint32_t log_cyc = DWT->CYCCNT - t0;
+    __enable_irq();
+
+    /* Benchmark 2-pass DMA2D waterfall scroll (686x340 ARGB8888, LTDC active) */
+    dma2d_start_m2m(src_addr, WF_SCRATCH_ADDR, copy_w, PLOT_H, SPEC_UI_W - copy_w, 0U);
+    dma2d_wait_idle();
+    dma2d_start_m2m(WF_SCRATCH_ADDR, dst_addr, copy_w, PLOT_H, 0U, SPEC_UI_W - copy_w);
+    dma2d_wait_idle(); /* warm-up */
+
+    t0 = DWT->CYCCNT;
+    dma2d_start_m2m(src_addr, WF_SCRATCH_ADDR, copy_w, PLOT_H, SPEC_UI_W - copy_w, 0U);
+    dma2d_wait_idle();
+    dma2d_start_m2m(WF_SCRATCH_ADDR, dst_addr, copy_w, PLOT_H, 0U, SPEC_UI_W - copy_w);
+    dma2d_wait_idle();
+    uint32_t dma_cyc = DWT->CYCCNT - t0;
+
+    g_ui.last_dma2d_cycles = dma_cyc;
+    g_ui.last_col_cpu_cycles = lin_cyc;
+
+    if (out_dma2d_cyc)   *out_dma2d_cyc = dma_cyc;
+    if (out_col_lin_cyc) *out_col_lin_cyc = lin_cyc;
+    if (out_col_log_cyc) *out_col_log_cyc = log_cyc;
+}
+
 spec_ui_evt_t spec_ui_poll_touch(uint32_t now_ms)
 {
     if (!g_ui.ready || !g_ui.ts_ok) return SPEC_UI_EVT_NONE;

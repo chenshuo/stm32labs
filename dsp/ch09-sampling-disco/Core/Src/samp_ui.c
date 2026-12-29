@@ -133,6 +133,22 @@ static inline const samp_pal_t *get_pal(fb_theme_t theme)
     return (theme == FB_THEME_LIGHT) ? &k_pal_light : &k_pal_dark;
 }
 
+static void ui_fill_rect(uint32_t *fb, uint16_t x, uint16_t y,
+                         uint16_t w, uint16_t h, uint32_t col)
+{
+    if (x >= FB_UI_W || y >= FB_UI_H || w == 0U || h == 0U) return;
+    if ((uint32_t)x + w > FB_UI_W) w = (uint16_t)(FB_UI_W - x);
+    if ((uint32_t)y + h > FB_UI_H) h = (uint16_t)(FB_UI_H - y);
+#ifndef HOST_SIM
+    if ((uint32_t)w * (uint32_t)h >= 256U) {
+        BSP_LCD_SetTextColor(col);
+        BSP_LCD_FillRect(x, y, w, h);
+        return;
+    }
+#endif
+    fb_fill_rect(fb, x, y, w, h, col);
+}
+
 static void draw_centered_text(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                                const char *s, const sFONT *font,
                                uint32_t fg, uint32_t bg)
@@ -147,7 +163,7 @@ static void draw_centered_text(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 static void draw_pill(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                       const char *s, uint32_t bg, uint32_t fg)
 {
-    fb_fill_rect(g_ui.fb, x, y, w, h, bg);
+    ui_fill_rect(g_ui.fb, x, y, w, h, bg);
     draw_centered_text(x, y, w, h, s, &Font12, fg, bg);
 }
 
@@ -181,7 +197,7 @@ static int32_t db_to_y(float db, uint16_t y0, uint16_t h)
 static void draw_topbar(const samp_ui_state_t *st)
 {
     const samp_pal_t *p = get_pal(st->theme);
-    fb_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, 44U, p->topbar);
+    ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, 44U, p->topbar);
     fb_hline(g_ui.fb, 0U, 43U, FB_UI_W, p->border);
 
     fb_draw_text(g_ui.fb, 14U, 12U, "Ch9: Sampling, Aliasing & Quant",
@@ -212,7 +228,7 @@ static void draw_readout_strip(const samp_engine_t *eng, const samp_ui_state_t *
     char line2[96];
     char right[48];
 
-    fb_fill_rect(g_ui.fb, 14U, 50U, 772U, 44U, p->card);
+    ui_fill_rect(g_ui.fb, 14U, 50U, 772U, 44U, p->card);
     fb_draw_rect(g_ui.fb, 14U, 50U, 772U, 44U, p->border);
 
     if (st->mode == SAMP_MODE_ALIAS) {
@@ -272,7 +288,7 @@ static void draw_panel_chrome(const samp_ui_state_t *st)
     char lbl[24];
 
     /* Clear entire visualization region cleanly when switching layouts */
-    fb_fill_rect(g_ui.fb, 0U, 98U, FB_UI_W, 322U, p->bg);
+    ui_fill_rect(g_ui.fb, 0U, 98U, FB_UI_W, 322U, p->bg);
 
     if (st->mode == SAMP_MODE_ALIAS) {
         /* Left panel header + axes */
@@ -409,7 +425,7 @@ static void draw_plots_8a(const samp_engine_t *eng, const samp_ui_state_t *st)
     const samp_pal_t *p = get_pal(st->theme);
 
     /* ---- Left: 0..4 kHz Sampled FFT ---- */
-    fb_fill_rect(g_ui.fb, SPEC8A_X0, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, p->card);
+    ui_fill_rect(g_ui.fb, SPEC8A_X0, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, p->card);
 
     /* Horizontal dB gridlines */
     for (int32_t db = -20; db >= -80; db -= 20) {
@@ -452,7 +468,7 @@ static void draw_plots_8a(const samp_engine_t *eng, const samp_ui_state_t *st)
     fb_draw_rect(g_ui.fb, SPEC8A_X0, SPEC8A_Y0, SPEC8A_W, SPEC8A_H, p->border);
 
     /* ---- Right: Analytical Aliasing Folding Diagram ---- */
-    fb_fill_rect(g_ui.fb, FOLD_X0, FOLD_Y0, FOLD_W, FOLD_H, p->card);
+    ui_fill_rect(g_ui.fb, FOLD_X0, FOLD_Y0, FOLD_W, FOLD_H, p->card);
 
     /* Horizontal grid (1k, 2k, 3k) */
     for (uint32_t i = 1U; i <= 3U; i++) {
@@ -503,12 +519,12 @@ static void draw_plots_8b(const samp_engine_t *eng, const samp_ui_state_t *st)
     const samp_pal_t *p = get_pal(st->theme);
     float fmax = (st->mode == SAMP_MODE_INVERT) ? 4000.0f : 24000.0f;
 
-    fb_fill_rect(g_ui.fb, SPEC8B_X0, SPEC8B_Y0, SPEC8B_W, SPEC8B_H, p->card);
+    ui_fill_rect(g_ui.fb, SPEC8B_X0, SPEC8B_Y0, SPEC8B_W, SPEC8B_H, p->card);
 
     /* Shaded 0-4 kHz audio band in 48 kHz quantization/dither/shaping modes */
     uint16_t x_4k = (uint16_t)(SPEC8B_X0 + SPEC8B_W / 6U);
     if (st->mode != SAMP_MODE_INVERT) {
-        fb_fill_rect(g_ui.fb, SPEC8B_X0 + 1U, SPEC8B_Y0 + 1U,
+        ui_fill_rect(g_ui.fb, SPEC8B_X0 + 1U, SPEC8B_Y0 + 1U,
                      (uint16_t)(x_4k - SPEC8B_X0), SPEC8B_H - 2U, p->band_tint);
     }
 
@@ -580,7 +596,7 @@ static void draw_buttons(const samp_ui_state_t *st)
         uint16_t bx = (uint16_t)(BTN_X0 + i * (BTN_W + BTN_GAP));
         uint32_t bg = act[i] ? p->btn_act : p->btn_bg;
         uint32_t fg = act[i] ? p->pill_text : p->text;
-        fb_fill_rect(g_ui.fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        ui_fill_rect(g_ui.fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
         fb_draw_rect(g_ui.fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
         draw_centered_text(bx, BTN_Y0, BTN_W, BTN_H, labels[i], &Font16, fg, bg);
     }
@@ -611,7 +627,7 @@ void samp_ui_redraw_all(const samp_engine_t *eng, const samp_ui_state_t *st)
     if (!g_ui.ready) return;
 
     const samp_pal_t *p = get_pal(st->theme);
-    fb_clear(g_ui.fb, p->bg);
+    ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, FB_UI_H, p->bg);
     draw_topbar(st);
     draw_readout_strip(eng, st);
     draw_panel_chrome(st);

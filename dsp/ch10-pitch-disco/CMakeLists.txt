@@ -53,6 +53,9 @@ set(FASTBUILD ON CACHE BOOL "" FORCE)
 set(CMSISDSP_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMSIS_DSP_DIR}/Source ${CMAKE_BINARY_DIR}/CMSIS-DSP)
 
+# Compile CMSIS-DSP at -O2 (consistent with Ch3/Ch7 benchmarks) instead of Release -Os
+target_compile_options(CMSISDSP PRIVATE -O2)
+
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/app_pitch.c
@@ -115,3 +118,6 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
     CMSISDSP
 )
+
+# Enable %f formatting under newlib-nano for both UART logs and LCD readouts
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,-u,_printf_float)

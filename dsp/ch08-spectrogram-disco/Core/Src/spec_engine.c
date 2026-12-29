@@ -173,8 +173,13 @@ void spec_engine_process_hop(spec_engine_t *eng,
                              const float *in_hop,
                              float *out_hop)
 {
+    uint32_t t_hop = read_cycles();
+
     /* 1. Run 8B denoiser (or pass-through) */
+    uint32_t t_dn = read_cycles();
+    uint8_t dn_active = eng->denoise_en || eng->noise_learning;
     process_denoiser_hop(eng, in_hop, out_hop);
+    eng->last_dn_cycles = dn_active ? (read_cycles() - t_dn) : 0U;
 
     /* 2. Push active signal (denoised when ON, raw when OFF) into waterfall ring buffer */
     const float *vis = eng->denoise_en ? out_hop : in_hop;
@@ -210,6 +215,7 @@ void spec_engine_process_hop(spec_engine_t *eng,
     eng->last_stft_cycles = read_cycles() - t0;
 
     /* 4. Convert packed spectrum to dBFS */
+    uint32_t t_mag = read_cycles();
     const float inv_g = 1.0f / eng->coherent_gain;
     const float inv_g2 = inv_g * inv_g;
 
@@ -228,4 +234,6 @@ void spec_engine_process_hop(spec_engine_t *eng,
         if (db > SPEC_MAX_DB) db = SPEC_MAX_DB;
         eng->mag_db[k] = db;
     }
+    eng->last_mag_cycles = read_cycles() - t_mag;
+    eng->last_hop_cycles = read_cycles() - t_hop;
 }

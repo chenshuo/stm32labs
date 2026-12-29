@@ -101,6 +101,22 @@ static inline const notch_pal_t *get_pal(fb_theme_t theme)
     return (theme == FB_THEME_LIGHT) ? &k_pal_light : &k_pal_dark;
 }
 
+static void ui_fill_rect(uint32_t *fb, uint16_t x, uint16_t y,
+                         uint16_t w, uint16_t h, uint32_t col)
+{
+    if (x >= FB_UI_W || y >= FB_UI_H || w == 0U || h == 0U) return;
+    if ((uint32_t)x + w > FB_UI_W) w = (uint16_t)(FB_UI_W - x);
+    if ((uint32_t)y + h > FB_UI_H) h = (uint16_t)(FB_UI_H - y);
+#ifndef HOST_SIM
+    if ((uint32_t)w * (uint32_t)h >= 256U) {
+        BSP_LCD_SetTextColor(col);
+        BSP_LCD_FillRect(x, y, w, h);
+        return;
+    }
+#endif
+    fb_fill_rect(fb, x, y, w, h, col);
+}
+
 static uint16_t db_to_y(float db)
 {
     if (db > PLOT_DB_TOP) db = PLOT_DB_TOP;
@@ -123,21 +139,21 @@ static void draw_topbar(const notch_ui_state_t *st)
     const notch_pal_t *p = get_pal(st->theme);
     uint32_t *fb = g_ui.fb;
 
-    fb_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
+    ui_fill_rect(fb, 0, 0, FB_UI_W, 44, p->topbar);
     fb_hline(fb, 0, 44, FB_UI_W, p->border);
 
     fb_draw_text(fb, 14, 12, "Ch4: IIR Howling Suppressor", &Font20, p->text, p->topbar);
 
     uint32_t in_col = st->active_linein ? p->btn_act : p->pill_idle;
-    fb_fill_rect(fb, 474, 8, 96, 28, in_col);
+    ui_fill_rect(fb, 474, 8, 96, 28, in_col);
     fb_draw_text(fb, 482, 14, st->active_linein ? "IN:LINE" : "IN: MIC", &Font16, p->pill_text, in_col);
 
     uint32_t nhs_col = st->nhs_en ? p->pill_on : p->pill_idle;
-    fb_fill_rect(fb, 578, 8, 92, 28, nhs_col);
+    ui_fill_rect(fb, 578, 8, 92, 28, nhs_col);
     fb_draw_text(fb, 586, 14, st->nhs_en ? "NHS:ON " : "NHS:OFF", &Font16, p->pill_text, nhs_col);
 
     uint32_t fr_col = st->frozen ? p->pill_off : p->pill_on;
-    fb_fill_rect(fb, 678, 8, 108, 28, fr_col);
+    ui_fill_rect(fb, 678, 8, 108, 28, fr_col);
     fb_draw_text(fb, 688, 14, st->frozen ? " FROZEN " : "  LIVE  ", &Font16, p->pill_text, fr_col);
 }
 
@@ -147,7 +163,7 @@ static void draw_readout_strip(const notch_engine_t *eng, const notch_ui_state_t
     uint32_t *fb = g_ui.fb;
     char buf[64];
 
-    fb_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
+    ui_fill_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->card);
     fb_draw_rect(fb, 14, 50, FB_UI_W - 28U, 44, p->border);
 
     snprintf(buf, sizeof(buf), "GAIN:%4.2fx", (double)st->loop_gain);
@@ -183,7 +199,7 @@ static void draw_axes(const notch_ui_state_t *st)
     char buf[16];
 
     /* Plot header + legend */
-    fb_fill_rect(fb, 0, 96, FB_UI_W, PLOT_Y0 - 96U, p->bg);
+    ui_fill_rect(fb, 0, 96, FB_UI_W, PLOT_Y0 - 96U, p->bg);
     fb_draw_text(fb, PLOT_X0, 100, "Pre/Post-Notch Spectrum (0-10 kHz)", &Font12, p->text, p->bg);
     fb_fill_rect(fb, 354, 104, 16, 3, p->pre_trace);
     fb_draw_text(fb, 376, 100, "Pre-Notch (Input)", &Font12, p->muted, p->bg);
@@ -216,7 +232,7 @@ static void draw_spectrum(const notch_engine_t *eng, const notch_ui_state_t *st)
     const uint32_t n_bins = NOTCH_FFT_SIZE / 2U;
     const float bin_hz = eng->fs / (float)NOTCH_FFT_SIZE;
 
-    fb_fill_rect(fb, PLOT_X0 + 1U, PLOT_Y0 + 1U, PLOT_W - 2U, PLOT_H - 2U, p->card);
+    ui_fill_rect(fb, PLOT_X0 + 1U, PLOT_Y0 + 1U, PLOT_W - 2U, PLOT_H - 2U, p->card);
 
     /* Gridlines */
     for (int32_t db = -15; db >= -75; db -= 15) {
@@ -321,7 +337,7 @@ static void draw_buttons(const notch_ui_state_t *st)
         uint32_t fg = p->text;
         if (i == 0U && st->nhs_en) { bg = p->pill_on; fg = p->pill_text; }
 
-        fb_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
+        ui_fill_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, bg);
         fb_draw_rect(fb, bx, BTN_Y0, BTN_W, BTN_H, p->border);
         uint16_t len = (uint16_t)strlen(labels[i]);
         uint16_t tx = (uint16_t)(bx + (BTN_W - len * Font16.Width) / 2U);
@@ -354,7 +370,7 @@ void notch_ui_redraw_all(const notch_engine_t *eng, const notch_ui_state_t *st)
     if (!g_ui.ready) return;
 
     const notch_pal_t *p = get_pal(st->theme);
-    fb_clear(g_ui.fb, p->bg);
+    ui_fill_rect(g_ui.fb, 0U, 0U, FB_UI_W, FB_UI_H, p->bg);
     draw_topbar(st);
     draw_readout_strip(eng, st);
     draw_axes(st);

@@ -364,6 +364,82 @@ static void print_status(void)
            (unsigned long)g_overruns);
 }
 
+static void fill_notch_bench_block(float *buf, uint32_t *sample_idx, uint32_t *seed)
+{
+    const float w1 = 2.0f * 3.14159265358979323846f * 1000.0f / 22050.0f;
+    const float w2 = 2.0f * 3.14159265358979323846f * 2850.0f / 22050.0f;
+    uint32_t n = *sample_idx;
+    uint32_t s = *seed;
+    for (uint32_t i = 0; i < BLOCK_SIZE; i++, n++) {
+        s = s * 1664525U + 1013904223U;
+        float noise = ((float)(int32_t)(s >> 8) / 8388608.0f) * 0.05f;
+        buf[i] = 0.25f * sinf(w1 * (float)n) + 0.15f * sinf(w2 * (float)n) + noise;
+    }
+    *sample_idx = n;
+    *seed = s;
+}
+
+static void run_notch_benchmark(void)
+{
+    static const float k_slots3[3] = { 1000.0f, 2200.0f, 3800.0f };
+    static const float k_slots6[6] = { 800.0f, 1400.0f, 2100.0f, 3000.0f, 4200.0f, 5600.0f };
+    static const struct {
+        const char  *label;
+        uint8_t      nhs_en;
+        uint8_t      n_slots;
+        const float *freqs;
+    } k_cases[] = {
+        { "NHS OFF (0 slots)", 0U, 0U, NULL     },
+        { "NHS ON  (0 slots)", 1U, 0U, NULL     },
+        { "NHS ON  (3 slots)", 1U, 3U, k_slots3 },
+        { "NHS ON  (6 slots)", 1U, 6U, k_slots6 },
+    };
+    const uint32_t budget_cyc = 1253878U; /* 128 / 22050 s @ 216 MHz */
+    uint32_t sample_idx = 0U;
+    uint32_t seed = 0x12345678U;
+
+    printf("\n=== Chapter 4 IIR Notch + 512-pt FFT NHS Benchmark (@ 216 MHz, -O2, DTCM) ===\n");
+    printf("fs=22050 Hz, B=128 (5.80 ms = %lu cyc/blk), 8-blk avg (4 odd + 4 even FFT)\n",
+           (unsigned long)budget_cyc);
+
+    for (uint32_t c = 0; c < sizeof(k_cases) / sizeof(k_cases[0]); c++) {
+        notch_engine_init(&g_notch, (float)AUDIO_FS);
+        notch_engine_set_nhs(&g_notch, k_cases[c].nhs_en);
+        for (uint32_t s = 0; s < k_cases[c].n_slots; s++) {
+            notch_engine_add_slot(&g_notch, k_cases[c].freqs[s]);
+        }
+
+        /* Prime 4 blocks (512 samples) so ring buffers are full and hop_cnt is even */
+        for (uint32_t b = 0; b < 4U; b++) {
+            fill_notch_bench_block(g_in_buf, &sample_idx, &seed);
+            notch_engine_process_block(&g_notch, g_in_buf, g_out_buf);
+        }
+
+        uint64_t sum_odd = 0ULL, sum_even = 0ULL;
+        for (uint32_t b = 0; b < 8U; b++) {
+            fill_notch_bench_block(g_in_buf, &sample_idx, &seed);
+            uint32_t is_fft_blk = ((g_notch.hop_cnt + 1U) & 1U) == 0U;
+            __disable_irq();
+            uint32_t t0 = dwt_cycles();
+            notch_engine_process_block(&g_notch, g_in_buf, g_out_buf);
+            uint32_t cyc = dwt_cycles() - t0;
+            __enable_irq();
+            if (is_fft_blk) sum_even += cyc; else sum_odd += cyc;
+        }
+        uint32_t filt_cyc = (uint32_t)(sum_odd / 4ULL);
+        uint32_t fft_cyc  = (uint32_t)(sum_even / 4ULL);
+        uint32_t avg_cyc  = (uint32_t)((sum_odd + sum_even) / 8ULL);
+        float avg_pct = 100.0f * (float)avg_cyc / (float)budget_cyc;
+        printf("  %s : filt=%5lu fft_blk=%6lu avg=%6lu (%4.1f%%)\n",
+               k_cases[c].label,
+               (unsigned long)filt_cyc,
+               (unsigned long)fft_cyc,
+               (unsigned long)avg_cyc,
+               (double)avg_pct);
+    }
+    printf("============================================================================\n\n");
+}
+
 static void toggle_monitor(void)
 {
     g_monitor_on = !g_monitor_on;
@@ -449,6 +525,8 @@ void app_iir_init(void)
     }
 
     notch_engine_init(&g_notch, (float)AUDIO_FS);
+    run_notch_benchmark();
+    notch_engine_init(&g_notch, (float)AUDIO_FS);
     notch_ui_state_t st = make_ui_state();
     if (!notch_ui_init((uint32_t *)LCD_FB_START_ADDRESS, &g_notch, &st)) {
         printf("WARNING: LCD init failed, continuing with UART-only control.\n");
@@ -530,10 +608,12 @@ void app_iir_loop(void)
     static uint32_t last_btn_tick = 0;
     static uint32_t last_ui_tick = 0;
     static uint32_t last_stat_tick = 0;
+    uint8_t audio_serviced = 0U;
 
     buf_state_t state = g_tx_state;
     if (state != BUF_NONE) {
         g_tx_state = BUF_NONE;
+        audio_serviced = 1U;
 
         uint16_t *out_stereo = (state == BUF_HALF)
                                    ? &g_play_buf[0]
@@ -587,8 +667,8 @@ void app_iir_loop(void)
     }
     prev_btn = btn;
 
-    /* Refresh LCD & poll touchscreen at ~15 Hz */
-    if (g_tx_state == BUF_NONE && (now - last_ui_tick >= 65U)) {
+    /* Refresh LCD & poll touchscreen right after servicing an audio block */
+    if (audio_serviced && g_tx_state == BUF_NONE && (now - last_ui_tick >= 65U)) {
         last_ui_tick = now;
         notch_ui_evt_t evt = notch_ui_poll_touch(now);
         if (evt != NOTCH_UI_EVT_NONE) {

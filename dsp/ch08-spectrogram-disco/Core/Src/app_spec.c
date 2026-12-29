@@ -315,14 +315,101 @@ static spec_ui_state_t build_ui_state(void)
 
 static void print_status(void)
 {
-    printf("[SPEC] N=%lu %s %s dn=%s in=%s cyc=%lu ovr=%lu\n",
+    uint32_t hop_cyc = g_eng.last_hop_cycles;
+    /* 256 samples @ 22050 Hz @ 216 MHz = 2,507,755.1 cycles/hop */
+    float cpu_pct = 100.0f * (float)hop_cyc / 2507755.1f;
+    float dma_ms  = (float)spec_ui_last_dma2d_cycles() / 216000.0f;
+    printf("[SPEC] N=%lu %s %s dn=%s in=%s stft=%lu mag=%lu dn_cyc=%lu hop=%lu (%.1f%%) dma2d=%.2fms col_cpu=%lu ovr=%lu\n",
            (unsigned long)g_eng.fft_size,
            g_log_scale ? "LOG" : "LIN",
            (g_theme == SPEC_THEME_LIGHT) ? "LIGHT" : "DARK",
            g_eng.denoise_en ? "ON" : "OFF",
            g_active_linein ? "LINE" : "MIC",
            (unsigned long)g_eng.last_stft_cycles,
+           (unsigned long)g_eng.last_mag_cycles,
+           (unsigned long)g_eng.last_dn_cycles,
+           (unsigned long)hop_cyc,
+           (double)cpu_pct,
+           (double)dma_ms,
+           (unsigned long)spec_ui_last_col_cpu_cycles(),
            (unsigned long)g_overruns);
+}
+
+static void run_spec_benchmark(void)
+{
+    /* Multi-tone + deterministic pseudo-noise so every bin exceeds 1e-10f */
+    uint32_t seed = 0x12345678U;
+    for (uint32_t i = 0; i < BLOCK_SIZE; i++) {
+        seed = seed * 1664525U + 1013904223U;
+        float noise = ((float)(int32_t)(seed >> 8) / 8388608.0f) * 0.05f;
+        float tone = 0.30f * sinf(0.13f * (float)i) + 0.15f * sinf(0.71f * (float)i);
+        g_in_buf[i] = tone + noise;
+    }
+
+    /* Prime the 2048-sample sliding ring buffer (8 * 256 = 2048) */
+    for (uint32_t h = 0; h < 8U; h++) {
+        spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf);
+    }
+
+    printf("\n=== Chapter 8 STFT + Denoiser + DMA2D Benchmark (@ 216 MHz, -O2, DTCM) ===\n");
+    printf("fs=22050 Hz, hop=256 (11.61 ms = 2507755 cyc/hop budget)\n");
+
+    for (uint32_t i = 0; i < SPEC_N_COUNT; i++) {
+        spec_engine_set_size(&g_eng, (spec_size_idx_t)i);
+        spec_engine_set_denoise(&g_eng, 0U);
+        spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf); /* warm-up */
+        __disable_irq();
+        spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf);
+        __enable_irq();
+
+        uint32_t n = g_eng.fft_size;
+        float df = (float)AUDIO_FS / (float)n;
+        float cpu_pct = 100.0f * (float)g_eng.last_hop_cycles / 2507755.1f;
+        printf("  N=%4lu (df=%4.1f Hz) dn=OFF : stft=%6lu mag=%6lu hop=%6lu (%4.1f%%)\n",
+               (unsigned long)n, (double)df,
+               (unsigned long)g_eng.last_stft_cycles,
+               (unsigned long)g_eng.last_mag_cycles,
+               (unsigned long)g_eng.last_hop_cycles,
+               (double)cpu_pct);
+    }
+
+    for (uint32_t k = 0; k < SPEC_DENOISE_BINS; k++) {
+        g_eng.noise_mag[k] = 0.5f;
+    }
+    g_eng.noise_ready = 1U;
+    spec_engine_set_denoise(&g_eng, 1U);
+
+    for (uint32_t i = SPEC_N_512; i <= SPEC_N_2048; i++) {
+        spec_engine_set_size(&g_eng, (spec_size_idx_t)i);
+        spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf); /* warm-up */
+        __disable_irq();
+        spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf);
+        __enable_irq();
+
+        uint32_t n = g_eng.fft_size;
+        float df = (float)AUDIO_FS / (float)n;
+        float cpu_pct = 100.0f * (float)g_eng.last_hop_cycles / 2507755.1f;
+        printf("  N=%4lu (df=%4.1f Hz) dn=ON  : dn=%6lu stft=%6lu mag=%6lu hop=%6lu (%4.1f%%)\n",
+               (unsigned long)n, (double)df,
+               (unsigned long)g_eng.last_dn_cycles,
+               (unsigned long)g_eng.last_stft_cycles,
+               (unsigned long)g_eng.last_mag_cycles,
+               (unsigned long)g_eng.last_hop_cycles,
+               (double)cpu_pct);
+    }
+
+    /* Populate N=1024 spectrum before benchmarking column CPU render + DMA2D scroll */
+    spec_engine_set_size(&g_eng, SPEC_N_1024);
+    spec_engine_process_hop(&g_eng, g_in_buf, g_out_buf);
+
+    uint32_t dma_cyc = 0U, lin_cyc = 0U, log_cyc = 0U;
+    spec_ui_bench_scroll(&g_eng, &dma_cyc, &lin_cyc, &log_cyc);
+    printf("  DMA2D 2-pass scroll (686x340, async hw) : %7lu cyc (%5.2f ms)\n",
+           (unsigned long)dma_cyc, (double)((float)dma_cyc / 216000.0f));
+    printf("  Column CPU render (N=1024, 340 px)      : LIN=%5lu cyc (%5.1f us), LOG=%5lu cyc (%5.1f us)\n",
+           (unsigned long)lin_cyc, (double)((float)lin_cyc / 216.0f),
+           (unsigned long)log_cyc, (double)((float)log_cyc / 216.0f));
+    printf("==========================================================================\n\n");
 }
 
 static void print_help(void)
@@ -392,6 +479,12 @@ void app_spec_init(void)
         printf("WARNING: LCD init failed, continuing with UART-only control.\n");
     }
 
+    run_spec_benchmark();
+    /* Reset engine & waterfall to clean initial state (N=512, dn=OFF) after benchmark */
+    spec_engine_init(&g_eng, (float)AUDIO_FS);
+    st = build_ui_state();
+    spec_ui_clear_waterfall(&st);
+
     memset(g_rec_buf, 0, sizeof(g_rec_buf));
     memset(g_linein_buf, 0, sizeof(g_linein_buf));
     memset(g_play_buf, 0, sizeof(g_play_buf));
@@ -448,10 +541,12 @@ void app_spec_loop(void)
     static uint8_t  prev_btn = 0;
     static uint32_t last_btn_tick = 0;
     static uint32_t last_ts_tick = 0;
+    uint8_t audio_serviced = 0U;
 
     buf_state_t state = g_tx_state;
     if (state != BUF_NONE) {
         g_tx_state = BUF_NONE;
+        audio_serviced = 1U;
 
         uint16_t *out_stereo = (state == BUF_HALF)
                                    ? &g_play_buf[0]
@@ -495,8 +590,11 @@ void app_spec_loop(void)
         }
     }
 
-    /* Push waterfall column when ready and no new audio block is waiting */
-    if (g_col_pending && g_tx_state == BUF_NONE) {
+    /* Advance non-blocking DMA2D waterfall scroll state machine */
+    spec_ui_service_dma();
+
+    /* Push waterfall column when ready, DMA2D is idle, and no new audio block is waiting */
+    if (g_col_pending && g_tx_state == BUF_NONE && !spec_ui_is_scrolling()) {
         g_col_pending = 0;
         spec_ui_state_t st = build_ui_state();
         spec_ui_update_chrome(&st, (float)AUDIO_FS);
@@ -513,8 +611,9 @@ void app_spec_loop(void)
     }
     prev_btn = btn;
 
-    /* Poll touch screen at ~20 Hz */
-    if (g_tx_state == BUF_NONE && (now - last_ts_tick >= 50U)) {
+    /* Poll touch screen at ~20 Hz without colliding with in-flight DMA2D */
+    if (audio_serviced && g_tx_state == BUF_NONE && !spec_ui_is_scrolling() &&
+        (now - last_ts_tick >= 50U)) {
         last_ts_tick = now;
         spec_ui_evt_t evt = spec_ui_poll_touch(now);
         if (evt != SPEC_UI_EVT_NONE) {
