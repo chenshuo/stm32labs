@@ -2,6 +2,11 @@
 
 STM32 hardware labs for Digital Signal Processing (DSP) and related embedded experiments.
 
+The DSP labs accompany these lab notes (in Chinese); chapter numbers match:
+
+- PDF: [音频数字信号处理入门：Python 与 STM32 实验笔记](https://nuedc.org/dsp.pdf)
+- Python notebooks that run in the browser: <https://www.chenshuo.com/labs/>
+
 ## Labs
 
 ### DSP
@@ -10,7 +15,7 @@ STM32 hardware labs for Digital Signal Processing (DSP) and related embedded exp
 | --- | :---: | --- |
 | [`dsp/ch01-sinewave-nucleo`](dsp/ch01-sinewave-nucleo/)<br>`NUCLEO-F767ZI` | [<img src="dsp/ch01-sinewave-nucleo/ch01-sine-1khz.png" width="200" alt="1 kHz sine wave on PA5">](dsp/ch01-sinewave-nucleo/) | **Ch 1**: 48 kHz dual-DAC sine-wave generator comparing Direct Form & Gordon-Smith coupled-form oscillators (`float32`, `double`, Q31, Q15) against `sinf()`, with DWT cycle benchmarking and UART control. |
 | [`dsp/ch01-am-transmit-nucleo`](dsp/ch01-am-transmit-nucleo/)<br>`NUCLEO-F767ZI` | [<img src="dsp/ch01-am-transmit-nucleo/ch01-am-540khz.png" width="200" alt="540 kHz AM waveform">](dsp/ch01-am-transmit-nucleo/) | **Ch 1**: 4.000 MS/s Medium-Wave AM melody transmitter synthesizing a 540–900 kHz RF carrier and baseband melody via coupled Gordon-Smith difference equations. |
-| [`dsp/ch01-bode-disco`](dsp/ch01-bode-disco/)<br>`STM32F769I-DISCO` | [<img src="dsp/ch01-bode-disco/bode-wiring.svg" width="200" alt="Bode plotter wiring diagram">](dsp/ch01-bode-disco/) | **Ch 1**: 20 Hz – 20 kHz dual-channel analog Bode plotter using 48 kHz quadrature lock-in demodulation, dual dark/white-print 800×480 LCD UI, and host DUT screenshot renderer. |
+| [`dsp/ch01-bode-disco`](dsp/ch01-bode-disco/)<br>`STM32F769I-DISCO` | [<img src="dsp/ch01-bode-disco/ch01-bode-xover-low-lcd.png" width="200" alt="Measured Bode plot of a loudspeaker crossover">](dsp/ch01-bode-disco/) | **Ch 1**: 20 Hz – 20 kHz dual-channel analog Bode plotter using 48 kHz quadrature lock-in demodulation, dual dark/white-print 800×480 LCD UI, and host DUT screenshot renderer. |
 | [`dsp/ch02-convolution-disco`](dsp/ch02-convolution-disco/)<br>`STM32F769I-DISCO` | *(audio + UART)* | **Ch 2**: Real-time 22.05 kHz partitioned convolution reverb (UPOLA FFT in SDRAM) with switchable OpenAir IRs (Innocent Railway Tunnel & York Central Hall), PDM mic / Line-In auto-switching, and WM8994 headphone output. |
 | [`dsp/ch03-fir-lowpass-disco`](dsp/ch03-fir-lowpass-disco/)<br>`STM32F769I-DISCO` | *(audio + UART)* | **Ch 3**: Real-time 22.05 kHz telephone-band FIR audio lab comparing 128-tap Parks–McClellan 3.4 kHz low-pass and 300–3400 Hz band-pass filters against dry pass-through. |
 | [`dsp/ch03-fir-phase-nucleo`](dsp/ch03-fir-phase-nucleo/)<br>`NUCLEO-F767ZI` | [<img src="dsp/ch03-fir-phase-nucleo/ch03-fir-phase-distortion.png" width="200" alt="Linear-phase FIR vs Elliptic IIR">](dsp/ch03-fir-phase-nucleo/) | **Ch 3**: 48 kHz dual-DAC oscilloscope lab contrasting symmetric linear-phase FIR (`Remez-63`) against nonlinear-phase 4th-order Elliptic/Butterworth IIR and minimum-phase FIR on step and 3-harmonic passband waveforms. |

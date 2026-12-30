@@ -53,11 +53,39 @@ Connect two standard **3.5 mm TRS stereo cables** to a breadboard (or TRS breako
 1. **Through Calibration *(optional — verify `0.0 dB`, `0.0°` flat line first)***:
    - Flip **`SW` to `CAL`** (or temporarily jumper `CN7 Ring` directly to `CN6 Ring`, with `CN7 Tip` wired to `CN6 Tip`).
    - Trigger **Through Cal** (`c` over UART or hold Blue `USER` button `>= 1.2 s`), then switch back to **`MEAS`** before measuring a DUT (or skip calibration and stay in `CAL:OFF`).
-2. **1st-Order RC Low-Pass (`fc ≈ 1.59 kHz`)**:
-   - `R = 1 kΩ`, `C = 100 nF` (`0.1 µF`) -> expect `-3.0 dB` and `-45°` at `1.59 kHz`, rolling off at `-20 dB/dec` toward `-90°`.
+2. **1st-Order RC Low-Pass / High-Pass (`fc ≈ 796 Hz`)**:
+   - `R = 2 kΩ`, `C = 100 nF`. Low-pass: `Z1 = R`, `Z3 = C`, output across `C`. High-pass: swap the two parts, output across `R`. `Z2` is a plain wire in both.
+   - Expect `-3 dB` at `fc` with `-45°` (low-pass) or `+45°` (high-pass), and a slope of 20 dB/dec in the stop band.
 3. **Series RLC Resonant Peak / Low-Pass (`f0 ≈ 5.0 kHz`)**:
    - `L = 10 mH`, `C = 100 nF`, `R_series = 100 Ω` (`Q ≈ 3.16`, take output across `C` for peaking low-pass or across `R` for bandpass peaking at `0 dB`!).
    - Across `C`, expect a peak of about `+10 dB`, phase passing `-90°` at `f0`, then `-40 dB/dec` toward `-180°`. For high-Q circuits lower the drive from `50%` to `20% – 30%` to keep the ADC from clipping.
+   - These are calculated values; this circuit has not been measured on the board yet.
+4. **Off-the-shelf loudspeaker crossover**: see the measurements below.
+
+## Measured Results
+
+Live framebuffer captures from the board (`LIGHT` theme, `CAL:OFF`, 50% drive).
+
+### RC Filters (`R = 2 kΩ`, `C = 100 nF`)
+
+| Low-pass | High-pass |
+| :---: | :---: |
+| ![Measured RC low-pass Bode plot](ch01-bode-rc-low-lcd.png) | ![Measured RC high-pass Bode plot](ch01-bode-rc-high-lcd.png) |
+| `-3 dB` at **854 Hz** | `-3 dB` at **871 Hz** |
+
+Both cutoffs are above the nominal 796 Hz because the `~25 kΩ` Line-In input resistance is in parallel with `R`: 2 kΩ becomes 1.85 kΩ, which gives 859 Hz, within about 1.5% of the measurements. The same loading contributes to the `-0.3 dB` low-frequency level of the low-pass.
+
+### Loudspeaker Crossover (No Speakers Connected)
+
+| Low-pass output | High-pass output (measured at the `-` terminal) |
+| :---: | :---: |
+| ![Measured crossover low-pass output](ch01-bode-xover-low-lcd.png) | ![Measured crossover high-pass output](ch01-bode-xover-high-lcd.png) |
+| Peak **+7.5 dB** at **3.26 kHz** | Peak **+7.2 dB** at **8.43 kHz** |
+
+- The peaks come from the crossover's inductors and capacitors resonating with almost no load. With speakers connected they would be much lower, but the headphone output cannot drive a load of a few ohms.
+- The on-screen `-3dB` value is relative to the peak, so it is not the cutoff frequency when the response has a peak.
+- On this crossover the high-pass `+` output is connected to the input `-` (ground), so only the `-` output can be measured. A tweeter wired as marked gets the opposite polarity: add 180° to the phase shown. Check with a multimeter before wiring, so that the `CN7` output is not shorted to ground.
+- Below 200 Hz the high-pass output is under `-60 dB`, at the bottom of the plot, so ignore the small phase ripple there.
 
 ## Build & Flash
 
