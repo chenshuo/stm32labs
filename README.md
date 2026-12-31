@@ -5,7 +5,7 @@ STM32 hardware labs for Digital Signal Processing (DSP) and related embedded exp
 The DSP labs accompany these lab notes (in Chinese); chapter numbers match:
 
 - PDF: [音频数字信号处理入门：Python 与 STM32 实验笔记](https://nuedc.org/dsp.pdf)
-- Python notebooks that run in the browser: <https://www.chenshuo.com/labs/>
+- Python notebooks that run in the browser: <https://www.chenshuo.com/labs/dsp/>
 
 ## Labs
 
